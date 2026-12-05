@@ -47,6 +47,16 @@
         <button type="button" id="delete-staging-gig" disabled>Delete pilot gig</button>
         <p id="gig-edit-status" role="status"></p>
       </form>
+      <details id="staffing-editor" hidden>
+        <summary>Edit gig staffing</summary>
+        <button type="button" id="load-gig-staffing">Load lineup</button>
+        <form id="staffing-form" hidden>
+          <label>Role<select id="staffing-role"></select></label>
+          <label>Person<select id="staffing-person"></select></label>
+          <button type="submit">Save staging assignment</button>
+        </form>
+        <p id="staffing-result" role="status"></p>
+      </details>
       <details id="contract-tools" hidden>
         <summary>Private-event contract drafts</summary>
         <button type="button" id="load-contracts">Load private gigs</button>

@@ -471,6 +471,45 @@ def update_gig_editor(gig_id: UUID, changes: GigEdit, authorization: str | None 
     return call_gig_editor(gig_id, authorization, changes)
 
 
+class StaffingEdit(BaseModel):
+    role: str = Field(max_length=40)
+    previous: UUID | None
+    person: UUID | None
+
+
+@app.get("/api/v1/gig-editor/{gig_id}/staffing")
+def get_gig_staffing(gig_id: UUID, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        gigs = rows(client, "gigs", authorization, select="id,sound_tech_id,sound_provided", id=f"eq.{gig_id}")
+        if not gigs:
+            raise HTTPException(404, "Gig not found.")
+        assigned = rows(client, "gig_musicians", authorization, select="role,musician_id", gig_id=f"eq.{gig_id}")
+        musicians = rows(client, "musicians", authorization, select="id,display_name,active", order="display_name.asc,id")
+        techs = rows(client, "sound_techs", authorization, select="id,display_name,active", order="display_name.asc,id")
+    return {"roles": [*STAFFING_ROLES, "Sound Tech"], "assignments": [
+        *assigned, {"role": "Sound Tech", "musician_id": gigs[0]["sound_tech_id"]}],
+        "musicians": musicians, "sound_techs": techs, "venue_sound": gigs[0]["sound_provided"]}
+
+
+@app.patch("/api/v1/gig-editor/{gig_id}/staffing")
+def update_gig_staffing(gig_id: UUID, edit: StaffingEdit, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_GIG_EDITS_ENABLED") != "1":
+            raise HTTPException(503, "Gig staffing edits are disabled in this environment.")
+        if edit.role not in (*STAFFING_ROLES, "Sound Tech"):
+            raise HTTPException(422, "Select a supported staffing role.")
+        saved = upstream(client, "POST", "/rest/v1/rpc/prs_browser_set_gig_staffing",
+                         headers={"Authorization": authorization},
+                         json={"p_gig_id": str(gig_id), "p_role": edit.role,
+                               "p_previous": str(edit.previous) if edit.previous else None,
+                               "p_person": str(edit.person) if edit.person else None})
+    if saved is not True:
+        raise HTTPException(409, "The assignment changed or is unavailable. Reload staffing before saving.")
+    return {"saved": True}
+
+
 class GigDeletion(BaseModel):
     version: str = Field(pattern=r"^[0-9a-f]{32}$")
 

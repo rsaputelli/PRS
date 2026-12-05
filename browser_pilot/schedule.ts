@@ -875,6 +875,7 @@ let gigEditRequest: AbortController | undefined;
 let editingGig: EditableGig | undefined;
 
 function resetGigEditor() {
+  resetStaffingEditor();
   gigEditRequest?.abort();
   editingGig = undefined;
   gigEditor.reset();
@@ -899,6 +900,7 @@ async function openGigEditor(id: string) {
       if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = result[name] ?? '';
     }
     editingGig = result;
+    staffingEditor.hidden = false;
     saveGigEdit.disabled = deleteGig.disabled = false;
     gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
     gigEditor.querySelector('input')?.focus();
@@ -1046,6 +1048,114 @@ deleteGig.addEventListener('click', async () => {
     if (!request.signal.aborted) {
       gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to delete gig.';
       saveGigEdit.disabled = deleteGig.disabled = false;
+    }
+  }
+});
+
+type StaffingPerson = { id: string; display_name: string | null; active: boolean | null };
+type GigStaffing = {
+  roles: string[]; assignments: { role: string; musician_id: string | null }[];
+  musicians: StaffingPerson[]; sound_techs: StaffingPerson[]; venue_sound: boolean;
+};
+const staffingEditor = document.querySelector<HTMLDetailsElement>('#staffing-editor')!;
+const staffingForm = document.querySelector<HTMLFormElement>('#staffing-form')!;
+const staffingRole = document.querySelector<HTMLSelectElement>('#staffing-role')!;
+const staffingPerson = document.querySelector<HTMLSelectElement>('#staffing-person')!;
+const staffingResult = document.querySelector<HTMLParagraphElement>('#staffing-result')!;
+const staffingLoad = document.querySelector<HTMLButtonElement>('#load-gig-staffing')!;
+const staffingSave = staffingForm.querySelector<HTMLButtonElement>('button')!;
+let staffingRequest: AbortController | undefined;
+let gigStaffing: GigStaffing | undefined;
+
+function resetStaffingEditor() {
+  staffingRequest?.abort();
+  gigStaffing = undefined;
+  staffingEditor.hidden = staffingForm.hidden = true;
+  staffingEditor.open = false;
+  staffingSave.disabled = staffingLoad.disabled = staffingRole.disabled = staffingPerson.disabled = false;
+  staffingRole.replaceChildren();
+  staffingPerson.replaceChildren();
+  staffingResult.textContent = '';
+}
+
+function updateStaffingChoices() {
+  const data = gigStaffing;
+  if (!data) return;
+  const role = staffingRole.value;
+  const assignments = data.assignments.filter(row => row.role === role);
+  const selected = assignments[0]?.musician_id ?? '';
+  const sound = role === 'Sound Tech';
+  staffingPerson.replaceChildren(new Option('Unassigned', ''));
+  for (const person of sound ? data.sound_techs : data.musicians) {
+    if (person.id === selected || (person.active !== false && (!sound || !data.venue_sound))) {
+      staffingPerson.add(new Option(person.display_name || 'Unnamed', person.id));
+    }
+  }
+  if (selected && !Array.from(staffingPerson.options).some(option => option.value === selected)) {
+    staffingPerson.add(new Option('Current assignment', selected));
+  }
+  staffingPerson.value = selected;
+  staffingSave.disabled = assignments.length > 1;
+  staffingResult.textContent = assignments.length > 1 ? 'This role has multiple assignments. Use Streamlit to resolve them.'
+    : sound && data.venue_sound ? 'The venue provides sound for this gig.' : '';
+}
+
+async function loadGigStaffing(selectedRole?: string) {
+  if (!editingGig) return;
+  staffingRequest?.abort();
+  const request = new AbortController();
+  staffingRequest = request;
+  staffingLoad.disabled = true;
+  staffingForm.hidden = true;
+  staffingResult.textContent = 'Loading gig staffing…';
+  try {
+    const data = await readResponse<GigStaffing>(
+      await fetchCloseout(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}/staffing`, request));
+    if (request.signal.aborted) return;
+    gigStaffing = data;
+    staffingRole.replaceChildren(...data.roles.map(role => new Option(role, role)));
+    if (selectedRole && data.roles.includes(selectedRole)) staffingRole.value = selectedRole;
+    updateStaffingChoices();
+    staffingForm.hidden = false;
+  } catch (error) {
+    if (!request.signal.aborted) staffingResult.textContent = error instanceof Error ? error.message : 'Unable to load staffing.';
+  } finally {
+    if (!request.signal.aborted) staffingLoad.disabled = false;
+  }
+}
+
+staffingLoad.addEventListener('click', () => loadGigStaffing());
+staffingRole.addEventListener('change', updateStaffingChoices);
+staffingForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const gig = editingGig;
+  const role = staffingRole.value;
+  if (!gig || !gigStaffing || staffingSave.disabled) return;
+  const previous = gigStaffing.assignments.find(row => row.role === role)?.musician_id ?? null;
+  const person = staffingPerson.value || null;
+  const request = new AbortController();
+  staffingRequest = request;
+  staffingSave.disabled = staffingLoad.disabled = staffingRole.disabled = staffingPerson.disabled = true;
+  staffingResult.textContent = 'Saving staging assignment…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(gig.id)}/staffing`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, previous, person }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse(response);
+    if (request.signal.aborted) return;
+    staffingRole.disabled = staffingPerson.disabled = false;
+    await loadGigStaffing(role);
+  } catch (error) {
+    if (!request.signal.aborted) {
+      staffingResult.textContent = error instanceof Error ? error.message : 'Unable to save staffing.';
+      staffingSave.disabled = staffingLoad.disabled = staffingRole.disabled = staffingPerson.disabled = false;
     }
   }
 });
