@@ -542,14 +542,19 @@ const closeoutTools = document.querySelector<HTMLDetailsElement>('#closeout-tool
 const closeoutStatus = document.querySelector<HTMLSelectElement>('#closeout-status')!;
 const closeoutGig = document.querySelector<HTMLSelectElement>('#closeout-gig')!;
 const closeoutSummary = document.querySelector<HTMLParagraphElement>('#closeout-summary')!;
+const closeoutAction = document.querySelector<HTMLButtonElement>('#change-closeout-status')!;
+const closeoutFeedback = document.querySelector<HTMLParagraphElement>('#closeout-feedback')!;
 const loadCloseout = document.querySelector<HTMLButtonElement>('#load-closeout')!;
 const moreCloseout = document.querySelector<HTMLButtonElement>('#more-closeout')!;
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+let selectedCloseoutStatus: 'open' | 'draft' | 'closed' | undefined;
+let closeoutWrite: AbortController | undefined;
 let closeoutPage: AbortController | undefined;
 let closeoutDetail: AbortController | undefined;
 let closeoutOffset: number | null = null;
 
 function clearCloseout() {
+  clearCloseoutAction();
   closeoutPage?.abort();
   closeoutDetail?.abort();
   closeoutGig.replaceChildren(new Option('Select a gig', ''));
@@ -609,6 +614,7 @@ closeoutStatus.addEventListener('change', clearCloseout);
 loadCloseout.addEventListener('click', () => loadCloseoutPage(0));
 moreCloseout.addEventListener('click', () => { if (closeoutOffset !== null) void loadCloseoutPage(closeoutOffset); });
 closeoutGig.addEventListener('change', async () => {
+  clearCloseoutAction();
   closeoutDetail?.abort();
   closeoutSummary.textContent = '';
   if (!closeoutGig.value) return;
@@ -619,10 +625,54 @@ closeoutGig.addEventListener('change', async () => {
     const result = await readResponse<Record<string, string | null>>(
       await fetchCloseout(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}`, request));
     if (request.signal.aborted) return;
+    const status = result.status;
+    if (status === 'open' || status === 'draft' || status === 'closed') {
+      selectedCloseoutStatus = status;
+      closeoutAction.textContent = status === 'closed' ? 'Reopen staging gig' : 'Close staging gig';
+      closeoutAction.hidden = false;
+    }
     closeoutSummary.textContent = Object.entries({
       Expected: result.expected, Received: result.received, 'Gross payments': result.paid, Outstanding: result.outstanding,
     }).map(([label, value]) => `${label}: ${value === null ? '—' : usd.format(Number(value))}`).join(' · ');
   } catch (error) {
     if (!request.signal.aborted) closeoutSummary.textContent = error instanceof Error ? error.message : 'Unable to load totals.';
+  }
+});
+
+function clearCloseoutAction() {
+  closeoutWrite?.abort();
+  selectedCloseoutStatus = undefined;
+  closeoutAction.hidden = true;
+  closeoutAction.disabled = false;
+  closeoutFeedback.textContent = '';
+}
+
+closeoutAction.addEventListener('click', async () => {
+  const previous = selectedCloseoutStatus;
+  if (!previous || !closeoutGig.value) return;
+  const status = previous === 'closed' ? 'open' : 'closed';
+  const request = new AbortController();
+  closeoutWrite = request;
+  closeoutAction.disabled = true;
+  closeoutFeedback.textContent = 'Saving staging status…';
+  try {
+    const response = await fetch(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}/status`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ previous, status }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse<{ status: string }>(response);
+    if (request.signal.aborted) return;
+    clearCloseout();
+    closeoutFeedback.textContent = status === 'closed' ? 'Staging gig closed.' : 'Staging gig reopened.';
+  } catch (error) {
+    if (!request.signal.aborted) closeoutFeedback.textContent = error instanceof Error ? error.message : 'Unable to change status.';
+  } finally {
+    if (!request.signal.aborted) closeoutAction.disabled = false;
   }
 });

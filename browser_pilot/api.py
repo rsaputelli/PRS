@@ -287,12 +287,33 @@ def list_closeout(status: Literal["open", "draft", "closed"] = "open", offset: i
     return {"gigs": gigs[:50], "next_offset": offset + 50 if len(gigs) > 50 else None}
 
 
+class CloseoutTransition(BaseModel):
+    previous: Literal["open", "draft", "closed"]
+    status: Literal["open", "closed"]
+
+
+@app.put("/api/v1/closeout/{gig_id}/status")
+def change_closeout_status(gig_id: UUID, transition: CloseoutTransition,
+                           authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_CLOSEOUT_ENABLED") != "1":
+            raise HTTPException(503, "Closeout edits are disabled in this environment.")
+        status = upstream(client, "POST", "/rest/v1/rpc/prs_browser_set_closeout",
+                          headers={"Authorization": authorization},
+                          json={"p_gig_id": str(gig_id), "p_previous": transition.previous,
+                                "p_status": transition.status})
+    if status is None:
+        raise HTTPException(409, "The gig changed or is unavailable. Reload before changing its status.")
+    return {"status": status}
+
+
 @app.get("/api/v1/closeout/{gig_id}")
 def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=None)):
     gig_filter = f"eq.{gig_id}"
     with supabase() as client:
         authorize_directory_access(client, authorization)
-        gigs = rows(client, "gigs", authorization, select="fee", id=gig_filter)
+        gigs = rows(client, "gigs", authorization, select="fee,closeout_status", id=gig_filter)
         if not gigs:
             raise HTTPException(404, "Gig not found.")
         totals = {}
@@ -312,7 +333,7 @@ def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=No
     expected = Decimal(str(fee)) if fee is not None else None
     received = totals["gig_receipts"]
     paid = totals["gig_payments"]
-    return {"expected": expected, "received": received, "paid": paid,
+    return {"status": gigs[0]["closeout_status"], "expected": expected, "received": received, "paid": paid,
             "outstanding": expected - received if expected is not None else None}
 
 
