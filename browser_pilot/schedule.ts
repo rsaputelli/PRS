@@ -6,6 +6,7 @@ type Gig = {
   end: string | null;
   status: string | null;
   venue: string | null;
+  staffing_gaps: string[];
   calendar: { start: string; end: string } | null;
 };
 
@@ -18,6 +19,7 @@ const status = document.querySelector<HTMLSelectElement>('#status')!;
 const list = document.querySelector<HTMLUListElement>('#gigs')!;
 const message = document.querySelector<HTMLParagraphElement>('#message')!;
 const signIn = login.querySelector<HTMLButtonElement>('button')!;
+const legacyTools = document.querySelector<HTMLDetailsElement>('#legacy-tools')!;
 const bookingPanel = document.querySelector<HTMLDetailsElement>('#booking-panel')!;
 const booking = document.querySelector<HTMLFormElement>('#booking')!;
 const bookingResult = document.querySelector<HTMLParagraphElement>('#booking-result')!;
@@ -106,6 +108,11 @@ function render() {
     details.textContent = [gig.venue, [formatTime(gig.start), formatTime(gig.end)].filter(Boolean).join(' – '), gig.status]
       .filter(Boolean).join(' · ');
     card.append(date, title, details);
+    if (gig.staffing_gaps.length) {
+      const gaps = document.createElement('p');
+      gaps.textContent = `Missing: ${gig.staffing_gaps.join(', ')}`;
+      card.append(gaps);
+    }
     if (gig.calendar) {
       const calendar = document.createElement('button');
       calendar.type = 'button';
@@ -118,10 +125,12 @@ function render() {
     list.append(card);
   }
   message.textContent = visible.length ? `${visible.length} ${period.value === 'past' ? 'past' : 'upcoming'} ${visible.length === 1 ? 'gig' : 'gigs'}`
-    : 'No gigs match this view.';
+    : view.value === 'staffing' ? 'No staffing gaps match this view.' : 'No gigs match this view.';
 }
 
 function clearBooking() {
+  legacyTools.hidden = true;
+  legacyTools.open = false;
   bookingRequest?.abort();
   draftListRequest?.abort();
   draftList.replaceChildren();
@@ -157,6 +166,7 @@ async function loadSchedule() {
     if (request.signal.aborted) return;
     gigs = result.gigs;
     bookingPanel.hidden = view.value !== 'all';
+    legacyTools.hidden = view.value !== 'all' && view.value !== 'staffing';
     pending = undefined;
     render();
   } catch (error) {

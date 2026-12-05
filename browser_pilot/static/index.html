@@ -14,12 +14,14 @@
       <label>Email<input type="email" name="email" autocomplete="username" required></label>
       <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
       <button type="submit">Sign in</button>
+      <a href="https://booking-management.streamlit.app/Login" target="_blank" rel="noopener noreferrer">Create an account or reset your password in Streamlit</a>
     </form>
     <section id="schedule" aria-label="Gig schedule" hidden>
       <div class="filters">
         <label>Schedule<select id="view">
           <option value="player">Player</option><option value="sound">Sound tech</option>
           <option value="all">All gigs (admin)</option>
+          <option value="staffing">Staffing gaps (admin)</option>
         </select></label>
         <label>Dates<select id="period">
           <option value="upcoming">Upcoming</option><option value="past">Past gigs</option>
@@ -32,6 +34,23 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <details id="legacy-tools" hidden>
+        <summary>Open a tool in Streamlit</summary>
+        <p>These tools open in a separate tab and use your Streamlit sign-in.</p>
+        <ul>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Enter_Gig">Full gig entry</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Edit_Gig">Edit gig</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Contracts_Create">Create contracts</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Gig_Closeout">Gig closeout</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Edit_Musicians">Edit musicians</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Edit_Venues">Edit venues</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Admin_Sound_Techs">Manage sound techs</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Admin_1099_Bulk_Upload">1099 bulk upload</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Admin_1099_Export">1099 export</a></li>
+          <li><a target="_blank" rel="noopener noreferrer" href="https://booking-management.streamlit.app/Admin_Delete_Gig">Delete gig</a></li>
+        </ul>
+        <p>Venue confirmations use the link sent to the venue.</p>
+      </details>
       <details id="booking-panel" hidden>
         <summary>Preview a new booking</summary>
         <p>Preview the booking, then save it as a draft where draft storage is enabled.</p>

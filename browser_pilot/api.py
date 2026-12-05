@@ -18,6 +18,25 @@ BAND_TIME_ZONE = ZoneInfo("America/New_York")
 GIG_FIELDS = "id,title,event_date,start_time,end_time,venue_id,contract_status"
 
 
+STAFFING_ROLES = (
+    "Male Vocals", "Female Vocals", "Keyboard", "Drums", "Guitar", "Bass",
+    "Trumpet", "Saxophone", "Trombone",
+)
+
+
+def staffing_gaps(gig):
+    assigned = {row["role"] for row in gig["gig_musicians"] if row.get("musician_id")}
+    gaps = [role for role in STAFFING_ROLES if role not in assigned]
+    if not any(str(gig.get(field) or "").strip() for field in (
+        "sound_tech_id", "sound_by_venue_name", "sound_by_venue_phone",
+    )):
+        gaps.append("Sound coverage")
+    gaps.extend(label for field, label in (
+        ("venue_id", "Venue"), ("start_time", "Start time"), ("end_time", "End time"),
+    ) if not gig.get(field))
+    return gaps
+
+
 class BookingInput(BaseModel):
     title: str = Field(default="", max_length=200)
     event_date: date
@@ -183,7 +202,7 @@ def submit_booking_draft(draft_id: UUID, authorization: str | None = Header(defa
 
 
 @app.get("/api/v1/schedule")
-def schedule(view: Literal["all", "player", "sound"] = "player",
+def schedule(view: Literal["all", "player", "sound", "staffing"] = "player",
              period: Literal["upcoming", "past"] = "upcoming",
              authorization: str | None = Header(default=None)):
     if not authorization or not authorization.startswith("Bearer "):
@@ -193,9 +212,16 @@ def schedule(view: Literal["all", "player", "sound"] = "player",
     with supabase() as client:
         user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
         actor = f"eq.{user['id']}"
-        if view == "all":
+        if view in ("all", "staffing"):
             require_admin(client, authorization, actor)
-            gigs = rows(client, "gigs", authorization, select=GIG_FIELDS, event_date=date_filter)
+            fields = GIG_FIELDS
+            if view == "staffing":
+                fields += ",sound_tech_id,sound_by_venue_name,sound_by_venue_phone,gig_musicians(role,musician_id)"
+            gigs = rows(client, "gigs", authorization, select=fields, event_date=date_filter)
+            if view == "staffing":
+                for gig in gigs:
+                    gig["staffing_gaps"] = staffing_gaps(gig)
+                gigs = [gig for gig in gigs if gig["staffing_gaps"]]
         else:
             table = "musicians" if view == "player" else "sound_techs"
             assignments = rows(client, table, authorization, select="id", user_id=actor)
@@ -223,7 +249,8 @@ def schedule(view: Literal["all", "player", "sound"] = "player",
     return {"gigs": [{"id": str(gig["id"]), "title": gig["title"], "date": gig["event_date"],
                       "start": gig["start_time"], "end": gig["end_time"],
                       "status": gig["contract_status"], "venue": venues.get(str(gig["venue_id"])),
-                      "calendar": calendar_times(gig)}
+                      "calendar": calendar_times(gig),
+                      "staffing_gaps": gig.get("staffing_gaps", [])}
                      for gig in ordered]}
 
 
