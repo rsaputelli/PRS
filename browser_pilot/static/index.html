@@ -15,11 +15,14 @@
       <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
       <button type="submit">Sign in</button>
     </form>
-    <section id="schedule" aria-label="Upcoming gigs" hidden>
+    <section id="schedule" aria-label="Gig schedule" hidden>
       <div class="filters">
         <label>Schedule<select id="view">
           <option value="player">Player</option><option value="sound">Sound tech</option>
           <option value="all">All gigs (admin)</option>
+        </select></label>
+        <label>Dates<select id="period">
+          <option value="upcoming">Upcoming</option><option value="past">Past gigs</option>
         </select></label>
         <label>Search title or venue<input id="search" type="search"></label>
         <label>Status<select id="status">

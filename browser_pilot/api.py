@@ -1,6 +1,6 @@
 """Read-only browser adapter for the PRS schedule."""
 import os
-from datetime import datetime
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="PRS Schedule", docs_url=None, redoc_url=None, openapi_url=None)
+BAND_TIME_ZONE = ZoneInfo("America/New_York")
 GIG_FIELDS = "id,title,event_date,start_time,end_time,venue_id,contract_status"
 
 
@@ -66,12 +67,30 @@ def sign_in(credentials: Credentials):
     return {"access_token": result["access_token"]}
 
 
+def calendar_times(gig):
+    if not gig.get("start_time") or not gig.get("end_time"):
+        return None
+    try:
+        day = date.fromisoformat(gig["event_date"])
+        start = datetime.combine(day, time.fromisoformat(gig["start_time"]), BAND_TIME_ZONE)
+        end = datetime.combine(day, time.fromisoformat(gig["end_time"]), BAND_TIME_ZONE)
+    except (TypeError, ValueError):
+        return None
+    if end < start:
+        end += timedelta(days=1)
+    if end == start:
+        return None
+    return {"start": start.astimezone(UTC).isoformat(), "end": end.astimezone(UTC).isoformat()}
+
+
 @app.get("/api/v1/schedule")
 def schedule(view: Literal["all", "player", "sound"] = "player",
+             period: Literal["upcoming", "past"] = "upcoming",
              authorization: str | None = Header(default=None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Sign in to view your schedule.")
-    today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    today = datetime.now(BAND_TIME_ZONE).date().isoformat()
+    date_filter = f"{'gte' if period == 'upcoming' else 'lt'}.{today}"
     with supabase() as client:
         user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
         actor = f"eq.{user['id']}"
@@ -79,7 +98,7 @@ def schedule(view: Literal["all", "player", "sound"] = "player",
             profiles = rows(client, "profiles", authorization, select="role", id=actor)
             if not any(profile["role"] == "admin" for profile in profiles):
                 raise HTTPException(403, "All gigs is available to administrators only.")
-            gigs = rows(client, "gigs", authorization, select=GIG_FIELDS, event_date=f"gte.{today}")
+            gigs = rows(client, "gigs", authorization, select=GIG_FIELDS, event_date=date_filter)
         else:
             table = "musicians" if view == "player" else "sound_techs"
             assignments = rows(client, table, authorization, select="id", user_id=actor)
@@ -89,11 +108,11 @@ def schedule(view: Literal["all", "player", "sound"] = "player",
             if view == "player":
                 links = rows(client, "gig_musicians", authorization,
                              select=f"gigs!inner({GIG_FIELDS})", musician_id=ids,
-                             **{"gigs.event_date": f"gte.{today}"})
+                             **{"gigs.event_date": date_filter})
                 gigs = [item["gigs"] for item in links]
             else:
                 gigs = rows(client, "gigs", authorization, select=GIG_FIELDS,
-                            event_date=f"gte.{today}", sound_tech_id=ids)
+                            event_date=date_filter, sound_tech_id=ids)
         venue_ids = sorted({str(gig["venue_id"]) for gig in gigs if gig.get("venue_id")})
         venues = {}
         if venue_ids:
@@ -102,10 +121,12 @@ def schedule(view: Literal["all", "player", "sound"] = "player",
                 client, "venues", authorization, select="id,name", id=venue_filter)}
 
     unique = {gig["id"]: gig for gig in gigs}
-    ordered = sorted(unique.values(), key=lambda gig: (gig["event_date"], gig.get("start_time") or "", str(gig["id"])))
+    ordered = sorted(unique.values(), key=lambda gig: (gig["event_date"], gig.get("start_time") or "", str(gig["id"])),
+                     reverse=period == "past")
     return {"gigs": [{"id": str(gig["id"]), "title": gig["title"], "date": gig["event_date"],
                       "start": gig["start_time"], "end": gig["end_time"],
-                      "status": gig["contract_status"], "venue": venues.get(str(gig["venue_id"]))}
+                      "status": gig["contract_status"], "venue": venues.get(str(gig["venue_id"])),
+                      "calendar": calendar_times(gig)}
                      for gig in ordered]}
 
 

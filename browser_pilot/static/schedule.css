@@ -15,3 +15,5 @@ li { background: white; border: 1px solid #dedbd6; border-radius: .55rem; paddin
 li h2 { margin: .2rem 0; font-size: 1.15rem; }
 li p { margin: .3rem 0; }
 li time, li .details { color: #474c52; }
+.calendar { background: white; color: #292e34; margin-top: .6rem; }
+.calendar:hover { background: #f6f5f2; }
