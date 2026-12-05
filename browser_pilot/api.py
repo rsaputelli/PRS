@@ -52,6 +52,24 @@ class DraftInput(BaseModel):
     booking: BookingInput
 
 
+class VenueUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=240)
+    address_line1: str = Field(default="", max_length=240)
+    address_line2: str = Field(default="", max_length=240)
+    city: str = Field(default="", max_length=120)
+    state: str = Field(default="", max_length=120)
+    postal_code: str = Field(default="", max_length=40)
+    country: str = Field(default="", max_length=120)
+    contact_name: str = Field(default="", max_length=240)
+    contact_phone: str = Field(default="", max_length=80)
+    contact_email: str = Field(default="", max_length=320)
+    notes: str = Field(default="", max_length=5000)
+    updated_at: datetime | None
+
+
+VENUE_FIELDS = "id," + ",".join(VenueUpdate.model_fields)
+
+
 class Credentials(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=1024)
@@ -199,6 +217,47 @@ def submit_booking_draft(draft_id: UUID, authorization: str | None = Header(defa
     if gig_id is None:
         raise HTTPException(404, "Booking draft not found.")
     return {"gig_id": gig_id}
+
+
+def authorize_venue_access(client, authorization):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Sign in to manage venues.")
+    user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
+    require_admin(client, authorization, f"eq.{user['id']}")
+
+
+@app.get("/api/v1/venues")
+def list_venues(offset: int = 0, authorization: str | None = Header(default=None)):
+    if offset < 0:
+        raise HTTPException(422, "Invalid starting row.")
+    with supabase() as client:
+        authorize_venue_access(client, authorization)
+        venues = rows(client, "venues", authorization, select=VENUE_FIELDS, order="name.asc,id.asc",
+                      limit=101, offset=offset)
+    return {"venues": venues[:100], "next_offset": offset + 100 if len(venues) > 100 else None}
+
+
+@app.patch("/api/v1/venues/{venue_id}")
+def update_venue(venue_id: str, venue: VenueUpdate, authorization: str | None = Header(default=None)):
+    if not venue_id.isascii() or not venue_id.replace("-", "").isalnum():
+        raise HTTPException(422, "Invalid venue ID.")
+    with supabase() as client:
+        authorize_venue_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_VENUE_EDITS_ENABLED") != "1":
+            raise HTTPException(503, "Venue editing is disabled in this environment.")
+        changes = {key: text.strip() or None for key, text in venue.model_dump(exclude={"updated_at"}).items()}
+        if not changes["name"]:
+            raise HTTPException(422, "Enter a venue name.")
+        changes["updated_at"] = datetime.now(UTC).isoformat()
+        changes["country"] = changes["country"] or "USA"
+        version = f"eq.{venue.updated_at.isoformat()}" if venue.updated_at else "is.null"
+        updated = upstream(client, "PATCH", "/rest/v1/venues",
+                           headers={"Authorization": authorization, "Prefer": "return=representation"},
+                           params={"id": f"eq.{venue_id}", "updated_at": version, "select": VENUE_FIELDS},
+                           json=changes)
+    if not updated:
+        raise HTTPException(409, "The venue changed or is unavailable. Reload the venue list before editing.")
+    return updated[0]
 
 
 @app.get("/api/v1/schedule")

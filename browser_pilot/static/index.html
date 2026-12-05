@@ -34,6 +34,27 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <details id="venue-tools" hidden>
+        <summary>Manage venues</summary>
+        <button type="button" id="load-venues">Load venues</button>
+        <label>Venue<select id="venue-picker" disabled><option value="">Select a venue</option></select></label>
+        <button type="button" id="more-venues" hidden>Load more venues</button>
+        <form id="venue-form" hidden>
+          <label>Name<input name="name" required maxlength="240"></label>
+          <label>Address line 1<input name="address_line1"></label>
+          <label>Address line 2<input name="address_line2"></label>
+          <label>City<input name="city"></label>
+          <label>State<input name="state"></label>
+          <label>Postal code<input name="postal_code"></label>
+          <label>Country<input name="country"></label>
+          <label>Contact name<input name="contact_name"></label>
+          <label>Contact phone<input name="contact_phone" type="tel"></label>
+          <label>Contact email<input name="contact_email" type="email"></label>
+          <label>Notes<textarea name="notes" maxlength="5000"></textarea></label>
+          <button type="submit">Save venue</button>
+        </form>
+        <p id="venue-result" role="status"></p>
+      </details>
       <details id="legacy-tools" hidden>
         <summary>Open a tool in Streamlit</summary>
         <p>These tools open in a separate tab and use your Streamlit sign-in.</p>

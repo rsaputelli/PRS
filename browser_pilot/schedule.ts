@@ -129,6 +129,7 @@ function render() {
 }
 
 function clearBooking() {
+  resetVenueTools();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -167,6 +168,7 @@ async function loadSchedule() {
     gigs = result.gigs;
     bookingPanel.hidden = view.value !== 'all';
     legacyTools.hidden = view.value !== 'all' && view.value !== 'staffing';
+    venueTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -350,5 +352,109 @@ submitBooking.addEventListener('click', async () => {
       bookingResult.textContent = error instanceof Error ? error.message : 'Unable to create the staging gig.';
       submitBooking.disabled = false;
     }
+  }
+});
+
+type Venue = { id: string; name: string; updated_at: string | null } & Record<string, string | null>;
+const venueTools = document.querySelector<HTMLDetailsElement>('#venue-tools')!;
+const venueForm = document.querySelector<HTMLFormElement>('#venue-form')!;
+const venuePicker = document.querySelector<HTMLSelectElement>('#venue-picker')!;
+const venueResult = document.querySelector<HTMLParagraphElement>('#venue-result')!;
+const moreVenues = document.querySelector<HTMLButtonElement>('#more-venues')!;
+const loadVenues = document.querySelector<HTMLButtonElement>('#load-venues')!;
+const saveVenue = venueForm.querySelector<HTMLButtonElement>('button')!;
+const venues = new Map<string, Venue>();
+let venueOffset: number | null = null;
+let venueRequest: AbortController | undefined;
+
+function resetVenueTools() {
+  venueRequest?.abort();
+  venues.clear();
+  venueTools.hidden = true;
+  venueTools.open = false;
+  venueForm.reset();
+  venueForm.hidden = true;
+  venuePicker.replaceChildren(new Option('Select a venue', ''));
+  venuePicker.disabled = true;
+  moreVenues.hidden = true;
+  moreVenues.disabled = false;
+  loadVenues.disabled = false;
+  saveVenue.disabled = false;
+  venueResult.textContent = '';
+  venueOffset = null;
+}
+
+async function fetchVenues(offset: number) {
+  venueRequest?.abort();
+  const request = new AbortController();
+  venueRequest = request;
+  loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = true;
+  venueResult.textContent = 'Loading venues…';
+  try {
+    const response = await fetch(`/api/v1/venues?offset=${offset}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+    });
+    const data = await readResponse<{ venues: Venue[]; next_offset: number | null }>(response);
+    if (request.signal.aborted) return;
+    if (!offset) {
+      venues.clear();
+      venuePicker.replaceChildren(new Option('Select a venue', ''));
+      venueForm.hidden = true;
+      venueForm.reset();
+    }
+    for (const venue of data.venues) {
+      const id = String(venue.id);
+      if (!venues.has(id)) venuePicker.add(new Option(venue.name || 'Unnamed venue', id));
+      venues.set(id, venue);
+    }
+    venueOffset = data.next_offset;
+    moreVenues.hidden = venueOffset === null;
+    venuePicker.disabled = !venues.size;
+    venueResult.textContent = venues.size ? '' : 'No venues found.';
+  } catch (error) {
+    if (!request.signal.aborted) venueResult.textContent = error instanceof Error ? error.message : 'Unable to load venues.';
+  } finally {
+    if (!request.signal.aborted) loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = false;
+  }
+}
+
+function showVenue() {
+  const venue = venues.get(venuePicker.value);
+  venueForm.hidden = !venue;
+  if (!venue) return;
+  for (const name of new FormData(venueForm).keys()) {
+    const field = venueForm.elements.namedItem(name);
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.value = venue[name] ?? '';
+  }
+}
+
+loadVenues.addEventListener('click', () => fetchVenues(0));
+moreVenues.addEventListener('click', () => { if (venueOffset !== null) void fetchVenues(venueOffset); });
+venuePicker.addEventListener('change', showVenue);
+venueForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const id = venuePicker.value;
+  const venue = venues.get(id);
+  if (!venue) return;
+  const request = new AbortController();
+  venueRequest = request;
+  const body = { ...Object.fromEntries(new FormData(venueForm)), updated_at: venue.updated_at };
+  loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = venuePicker.disabled = true;
+  venueResult.textContent = 'Saving venue…';
+  try {
+    const response = await fetch(`/api/v1/venues/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: request.signal,
+    });
+    const saved = await readResponse<Venue>(response);
+    if (request.signal.aborted) return;
+    venues.set(id, saved);
+    venuePicker.options[venuePicker.selectedIndex].text = saved.name;
+    showVenue();
+    venueResult.textContent = 'Venue saved.';
+  } catch (error) {
+    if (!request.signal.aborted) venueResult.textContent = error instanceof Error ? error.message : 'Unable to save venue.';
+  } finally {
+    if (!request.signal.aborted) loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = venuePicker.disabled = false;
   }
 });
