@@ -227,6 +227,47 @@ def authorize_directory_access(client, authorization):
     require_admin(client, authorization, f"eq.{user['id']}")
 
 
+class RosterFields(BaseModel):
+    first_name: str | None = Field(default=None, max_length=120)
+    last_name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=80)
+    instrument: str | None = Field(default=None, max_length=120)
+    company: str | None = Field(default=None, max_length=240)
+    active: bool | None = None
+
+
+class RosterUpdate(BaseModel):
+    original: RosterFields
+    changes: RosterFields
+
+
+@app.patch("/api/v1/roster/{group}/{person_id}")
+def edit_roster(group: Literal["musicians", "sound_techs"], person_id: UUID,
+                update: RosterUpdate, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_ROSTER_EDITS_ENABLED") != "1":
+            raise HTTPException(503, "Roster editing is disabled in this environment.")
+        excluded = {"company"} if group == "musicians" else {"instrument"}
+        original = update.original.model_dump(exclude=excluded)
+        choices = update.changes.model_dump(exclude=excluded)
+        changes = {key: (value.strip() or None) if isinstance(value, str) else value
+                   for key, value in choices.items()}
+        if not changes["first_name"] and not changes["last_name"]:
+            raise HTTPException(422, "Enter a first or last name.")
+        if original["active"] is None and changes["active"] is None:
+            del changes["active"]
+        filters = {key: "is.null" if value is None else f"eq.{str(value).lower() if isinstance(value, bool) else value}"
+                   for key, value in original.items()}
+        saved = upstream(client, "PATCH", f"/rest/v1/{group}",
+                         headers={"Authorization": authorization, "Prefer": "return=representation"},
+                         params={"id": f"eq.{person_id}", "select": "id", **filters}, json=changes)
+    if not saved:
+        raise HTTPException(409, "The roster entry changed or is unavailable. Reload before editing.")
+    return {"id": saved[0]["id"]}
+
+
 @app.get("/api/v1/roster/{group}")
 def list_roster(group: Literal["musicians", "sound_techs"], offset: int = 0,
                 authorization: str | None = Header(default=None)):

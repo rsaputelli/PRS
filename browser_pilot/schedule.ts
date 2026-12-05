@@ -476,6 +476,7 @@ venueForm.addEventListener('submit', async event => {
 });
 
 type RosterPerson = {
+  id: string;
   display_name: string | null; first_name: string | null; last_name: string | null;
   email: string | null; phone: string | null; active: boolean | null;
   instrument?: string | null; company?: string | null;
@@ -498,6 +499,7 @@ function resetRoster() {
 }
 
 function clearRosterResults() {
+  resetRosterEditor();
   rosterRequest?.abort();
   rosterList.replaceChildren();
   rosterStatus.textContent = '';
@@ -512,6 +514,7 @@ async function fetchRoster(offset: number) {
   const request = new AbortController();
   rosterRequest = request;
   loadRoster.disabled = moreRoster.disabled = true;
+  resetRosterEditor();
   rosterStatus.textContent = 'Loading directory…';
   try {
     const response = await fetch(`/api/v1/roster/${rosterGroup.value}?offset=${offset}`, {
@@ -533,7 +536,12 @@ async function fetchRoster(offset: number) {
       const details = document.createElement('p');
       details.textContent = [person.instrument, person.company, person.email, person.phone,
         person.active === false ? 'Inactive' : ''].filter(Boolean).join(' · ');
-      item.append(name, details);
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = 'Edit roster entry';
+      edit.setAttribute('aria-label', `Edit ${name.textContent}`);
+      edit.addEventListener('click', () => openRosterEditor(person));
+      item.append(name, details, edit);
       rosterList.append(item);
     }
     rosterOffset = result.next_offset;
@@ -887,6 +895,81 @@ gigEditor.addEventListener('submit', async event => {
     if (!request.signal.aborted) {
       gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to save changes.';
       saveGigEdit.disabled = false;
+    }
+  }
+});
+
+const rosterEditor = document.querySelector<HTMLFormElement>('#roster-editor')!;
+const rosterSpecial = document.querySelector<HTMLInputElement>('#roster-special')!;
+const rosterSpecialLabel = document.querySelector<HTMLSpanElement>('#roster-special-label span')!;
+const rosterSave = rosterEditor.querySelector<HTMLButtonElement>('button[type=submit]')!;
+let editingPerson: RosterPerson | undefined;
+let rosterEditRequest: AbortController | undefined;
+
+function resetRosterEditor() {
+  rosterEditRequest?.abort();
+  editingPerson = undefined;
+  rosterEditor.reset();
+  rosterEditor.hidden = true;
+  rosterSave.disabled = false;
+}
+
+function openRosterEditor(person: RosterPerson) {
+  resetRosterEditor();
+  editingPerson = person;
+  rosterEditor.hidden = false;
+  const original = { first_name: person.first_name, last_name: person.last_name, email: person.email,
+    phone: person.phone, active: person.active };
+  for (const [name, value] of Object.entries(original)) {
+    const field = rosterEditor.elements.namedItem(name);
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
+      field.value = value == null ? '' : String(value);
+    }
+  }
+  const isMusician = rosterGroup.value === 'musicians';
+  rosterSpecialLabel.textContent = isMusician ? 'Instrument' : 'Company';
+  rosterSpecial.maxLength = isMusician ? 120 : 240;
+  rosterSpecial.value = (isMusician ? person.instrument : person.company) ?? '';
+  rosterStatus.textContent = '';
+  rosterEditor.querySelector('input')?.focus();
+}
+
+document.querySelector('#cancel-roster-edit')?.addEventListener('click', resetRosterEditor);
+rosterEditor.addEventListener('submit', async event => {
+  event.preventDefault();
+  const person = editingPerson;
+  if (!person || rosterSave.disabled) return;
+  const group = rosterGroup.value;
+  const request = new AbortController();
+  rosterEditRequest = request;
+  const form = new FormData(rosterEditor);
+  const active = form.get('active');
+  const special = group === 'musicians' ? 'instrument' : 'company';
+  const body = {
+    original: { first_name: person.first_name, last_name: person.last_name, email: person.email,
+      phone: person.phone, active: person.active, [special]: person[special] },
+    changes: { ...Object.fromEntries(form), active: active === '' ? null : active === 'true',
+      [special]: rosterSpecial.value },
+  };
+  rosterSave.disabled = true;
+  rosterStatus.textContent = 'Saving staging roster entry…';
+  try {
+    const response = await fetch(`/api/v1/roster/${group}/${encodeURIComponent(person.id)}`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse<{ id: string }>(response);
+    if (!request.signal.aborted) await fetchRoster(0);
+  } catch (error) {
+    if (!request.signal.aborted) {
+      rosterStatus.textContent = error instanceof Error ? error.message : 'Unable to save roster entry.';
+      rosterSave.disabled = false;
     }
   }
 });
