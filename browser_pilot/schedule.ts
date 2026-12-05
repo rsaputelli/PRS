@@ -380,10 +380,16 @@ const moreVenues = document.querySelector<HTMLButtonElement>('#more-venues')!;
 const loadVenues = document.querySelector<HTMLButtonElement>('#load-venues')!;
 const saveVenue = venueForm.querySelector<HTMLButtonElement>('button')!;
 const venues = new Map<string, Venue>();
+const newVenue = document.querySelector<HTMLButtonElement>('#new-venue')!;
+let venueDraft: { request_id: string; fingerprint: string } | undefined;
+let creatingVenue = false;
 let venueOffset: number | null = null;
 let venueRequest: AbortController | undefined;
 
 function resetVenueTools() {
+  creatingVenue = false;
+  venueDraft = undefined;
+  newVenue.disabled = false;
   venueRequest?.abort();
   venues.clear();
   venueTools.hidden = true;
@@ -413,6 +419,8 @@ async function fetchVenues(offset: number) {
     const data = await readResponse<{ venues: Venue[]; next_offset: number | null }>(response);
     if (request.signal.aborted) return;
     if (!offset) {
+      creatingVenue = false;
+      venueDraft = undefined;
       venues.clear();
       venuePicker.replaceChildren(new Option('Select a venue', ''));
       venueForm.hidden = true;
@@ -446,24 +454,51 @@ function showVenue() {
 
 loadVenues.addEventListener('click', () => fetchVenues(0));
 moreVenues.addEventListener('click', () => { if (venueOffset !== null) void fetchVenues(venueOffset); });
-venuePicker.addEventListener('change', showVenue);
+venuePicker.addEventListener('change', () => {
+  creatingVenue = false;
+  venueDraft = undefined;
+  showVenue();
+});
+newVenue.addEventListener('click', () => {
+  creatingVenue = true;
+  venueDraft = undefined;
+  venuePicker.value = '';
+  venueForm.reset();
+  venueForm.hidden = false;
+  venueResult.textContent = '';
+  venueForm.querySelector('input')?.focus();
+});
 venueForm.addEventListener('submit', async event => {
   event.preventDefault();
   const id = venuePicker.value;
   const venue = venues.get(id);
-  if (!venue) return;
+  if (!venue && !creatingVenue) return;
   const request = new AbortController();
   venueRequest = request;
-  const body = { ...Object.fromEntries(new FormData(venueForm)), updated_at: venue.updated_at };
-  loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = venuePicker.disabled = true;
+  const fields = Object.fromEntries(new FormData(venueForm));
+  const fingerprint = JSON.stringify(fields);
+  if (!venue && venueDraft?.fingerprint !== fingerprint) {
+    venueDraft = { request_id: crypto.randomUUID(), fingerprint };
+  }
+  const body = venue ? { ...fields, updated_at: venue.updated_at }
+    : { fields, request_id: venueDraft?.request_id };
+  loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = venuePicker.disabled = newVenue.disabled = true;
   venueResult.textContent = 'Saving venue…';
   try {
-    const response = await fetch(`/api/v1/venues/${encodeURIComponent(id)}`, {
-      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    const response = await fetch(venue ? `/api/v1/venues/${encodeURIComponent(id)}` : '/api/v1/venues', {
+      method: venue ? 'PATCH' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: request.signal,
     });
     const saved = await readResponse<Venue>(response);
     if (request.signal.aborted) return;
+    if (!venue) {
+      await fetchVenues(0);
+      if (!venueTools.hidden) {
+        newVenue.disabled = false;
+        venueResult.textContent = 'Venue added.';
+      }
+      return;
+    }
     venues.set(id, saved);
     venuePicker.options[venuePicker.selectedIndex].text = saved.name;
     showVenue();
@@ -471,7 +506,8 @@ venueForm.addEventListener('submit', async event => {
   } catch (error) {
     if (!request.signal.aborted) venueResult.textContent = error instanceof Error ? error.message : 'Unable to save venue.';
   } finally {
-    if (!request.signal.aborted) loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = venuePicker.disabled = false;
+    if (!request.signal.aborted) loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = newVenue.disabled = false;
+    venuePicker.disabled = !venues.size;
   }
 });
 
@@ -903,23 +939,25 @@ const rosterEditor = document.querySelector<HTMLFormElement>('#roster-editor')!;
 const rosterSpecial = document.querySelector<HTMLInputElement>('#roster-special')!;
 const rosterSpecialLabel = document.querySelector<HTMLSpanElement>('#roster-special-label span')!;
 const rosterSave = rosterEditor.querySelector<HTMLButtonElement>('button[type=submit]')!;
+let newRosterDraft: { request_id: string; fingerprint: string } | undefined;
 let editingPerson: RosterPerson | undefined;
 let rosterEditRequest: AbortController | undefined;
 
 function resetRosterEditor() {
   rosterEditRequest?.abort();
   editingPerson = undefined;
+  newRosterDraft = undefined;
   rosterEditor.reset();
   rosterEditor.hidden = true;
   rosterSave.disabled = false;
 }
 
-function openRosterEditor(person: RosterPerson) {
+function openRosterEditor(person?: RosterPerson) {
   resetRosterEditor();
   editingPerson = person;
   rosterEditor.hidden = false;
-  const original = { first_name: person.first_name, last_name: person.last_name, email: person.email,
-    phone: person.phone, active: person.active };
+  const original = { first_name: person?.first_name, last_name: person?.last_name, email: person?.email,
+    phone: person?.phone, active: person ? person.active : true };
   for (const [name, value] of Object.entries(original)) {
     const field = rosterEditor.elements.namedItem(name);
     if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
@@ -929,33 +967,40 @@ function openRosterEditor(person: RosterPerson) {
   const isMusician = rosterGroup.value === 'musicians';
   rosterSpecialLabel.textContent = isMusician ? 'Instrument' : 'Company';
   rosterSpecial.maxLength = isMusician ? 120 : 240;
-  rosterSpecial.value = (isMusician ? person.instrument : person.company) ?? '';
+  rosterSpecial.value = (isMusician ? person?.instrument : person?.company) ?? '';
   rosterStatus.textContent = '';
   rosterEditor.querySelector('input')?.focus();
 }
 
+document.querySelector('#new-roster')?.addEventListener('click', () => openRosterEditor());
 document.querySelector('#cancel-roster-edit')?.addEventListener('click', resetRosterEditor);
 rosterEditor.addEventListener('submit', async event => {
   event.preventDefault();
   const person = editingPerson;
-  if (!person || rosterSave.disabled) return;
+  if (rosterSave.disabled) return;
   const group = rosterGroup.value;
   const request = new AbortController();
   rosterEditRequest = request;
   const form = new FormData(rosterEditor);
   const active = form.get('active');
   const special = group === 'musicians' ? 'instrument' : 'company';
-  const body = {
+  const fields = { ...Object.fromEntries(form), active: active === '' ? null : active === 'true',
+    [special]: rosterSpecial.value };
+  const fingerprint = JSON.stringify(fields);
+  if (!person && newRosterDraft?.fingerprint !== fingerprint) {
+    newRosterDraft = { request_id: crypto.randomUUID(), fingerprint };
+  }
+  const body = person ? {
     original: { first_name: person.first_name, last_name: person.last_name, email: person.email,
       phone: person.phone, active: person.active, [special]: person[special] },
-    changes: { ...Object.fromEntries(form), active: active === '' ? null : active === 'true',
-      [special]: rosterSpecial.value },
-  };
+    changes: fields,
+  } : { request_id: newRosterDraft?.request_id, fields };
   rosterSave.disabled = true;
   rosterStatus.textContent = 'Saving staging roster entry…';
   try {
-    const response = await fetch(`/api/v1/roster/${group}/${encodeURIComponent(person.id)}`, {
-      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    const path = `/api/v1/roster/${group}`;
+    const response = await fetch(person ? `${path}/${encodeURIComponent(person.id)}` : path, {
+      method: person ? 'PATCH' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: request.signal,
     });
     if (request.signal.aborted) return;

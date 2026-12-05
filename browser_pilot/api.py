@@ -53,7 +53,7 @@ class DraftInput(BaseModel):
     booking: BookingInput
 
 
-class VenueUpdate(BaseModel):
+class VenueFields(BaseModel):
     name: str = Field(min_length=1, max_length=240)
     address_line1: str = Field(default="", max_length=240)
     address_line2: str = Field(default="", max_length=240)
@@ -65,6 +65,9 @@ class VenueUpdate(BaseModel):
     contact_phone: str = Field(default="", max_length=80)
     contact_email: str = Field(default="", max_length=320)
     notes: str = Field(default="", max_length=5000)
+
+
+class VenueUpdate(VenueFields):
     updated_at: datetime | None
 
 
@@ -240,6 +243,48 @@ class RosterFields(BaseModel):
 class RosterUpdate(BaseModel):
     original: RosterFields
     changes: RosterFields
+
+
+class NewRosterEntry(BaseModel):
+    request_id: UUID
+    fields: RosterFields
+
+
+class NewVenueEntry(BaseModel):
+    request_id: UUID
+    fields: VenueFields
+
+
+def create_directory_entry(kind, request_id, fields, authorization, flag):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv(flag) != "1":
+            raise HTTPException(503, "Directory creation is disabled in this environment.")
+        payload = {key: (value.strip() or None) if isinstance(value, str) else value
+                   for key, value in fields.items()}
+        name_fields = ("name",) if kind == "venues" else ("first_name", "last_name")
+        if not any(payload.get(key) for key in name_fields):
+            raise HTTPException(422, "Enter a name.")
+        entry_id = upstream(client, "POST", "/rest/v1/rpc/prs_browser_create_directory_entry",
+                            headers={"Authorization": authorization},
+                            json={"p_id": str(request_id), "p_kind": kind, "p_payload": payload})
+    if entry_id is None:
+        raise HTTPException(409, "The request ID was already used for a different entry.")
+    return {"id": entry_id}
+
+
+@app.post("/api/v1/venues")
+def add_venue(entry: NewVenueEntry, authorization: str | None = Header(default=None)):
+    return create_directory_entry("venues", entry.request_id, entry.fields.model_dump(), authorization,
+                                  "PRS_BROWSER_STAGING_VENUE_EDITS_ENABLED")
+
+
+@app.post("/api/v1/roster/{group}")
+def add_roster_entry(group: Literal["musicians", "sound_techs"], entry: NewRosterEntry,
+                     authorization: str | None = Header(default=None)):
+    excluded = {"company"} if group == "musicians" else {"instrument"}
+    return create_directory_entry(group, entry.request_id, entry.fields.model_dump(exclude=excluded), authorization,
+                                  "PRS_BROWSER_STAGING_ROSTER_EDITS_ENABLED")
 
 
 @app.patch("/api/v1/roster/{group}/{person_id}")
