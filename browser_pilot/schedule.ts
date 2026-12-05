@@ -690,6 +690,7 @@ closeoutGig.addEventListener('change', async () => {
     if (status === 'open' || status === 'draft' || status === 'closed') {
       selectedCloseoutStatus = status;
       receiptForm.hidden = status === 'closed';
+      loadPayees.hidden = status === 'closed';
       closeoutAction.textContent = status === 'closed' ? 'Reopen staging gig' : 'Close staging gig';
       closeoutAction.hidden = false;
     }
@@ -702,6 +703,7 @@ closeoutGig.addEventListener('change', async () => {
 });
 
 function clearCloseoutAction() {
+  resetPaymentEditor();
   receiptRequest?.abort();
   receiptKey = undefined;
   receiptForm.reset();
@@ -1157,5 +1159,85 @@ staffingForm.addEventListener('submit', async event => {
       staffingResult.textContent = error instanceof Error ? error.message : 'Unable to save staffing.';
       staffingSave.disabled = staffingLoad.disabled = staffingRole.disabled = staffingPerson.disabled = false;
     }
+  }
+});
+
+type Payee = { id: string; display_name: string; kind: string; role: string | null };
+const loadPayees = document.querySelector<HTMLButtonElement>('#load-payees')!;
+const paymentForm = document.querySelector<HTMLFormElement>('#payment-form')!;
+const paymentPayee = document.querySelector<HTMLSelectElement>('#payment-payee')!;
+const paymentFeedback = document.querySelector<HTMLParagraphElement>('#payment-feedback')!;
+const paymentSave = paymentForm.querySelector<HTMLButtonElement>('button')!;
+let paymentRequest: AbortController | undefined;
+let paymentDraft: { request_id: string; fingerprint: string } | undefined;
+let payees: Payee[] = [];
+
+function resetPaymentEditor() {
+  paymentRequest?.abort();
+  paymentDraft = undefined;
+  payees = [];
+  loadPayees.hidden = paymentForm.hidden = true;
+  loadPayees.disabled = paymentSave.disabled = false;
+  paymentForm.reset();
+  paymentPayee.replaceChildren();
+  paymentFeedback.textContent = '';
+}
+
+loadPayees.addEventListener('click', async () => {
+  if (!closeoutGig.value) return;
+  paymentRequest?.abort();
+  const request = new AbortController();
+  paymentRequest = request;
+  loadPayees.disabled = paymentSave.disabled = true;
+  paymentFeedback.textContent = 'Loading payees…';
+  try {
+    const result = await readResponse<{ payees: Payee[] }>(
+      await fetchCloseout(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}/payees`, request));
+    if (request.signal.aborted) return;
+    payees = result.payees;
+    paymentPayee.replaceChildren(new Option('Select a payee', ''), ...payees.map((payee, index) =>
+      new Option([payee.display_name, payee.role ?? payee.kind].join(' · '), String(index))));
+    paymentForm.hidden = !payees.length;
+    paymentFeedback.textContent = payees.length ? '' : 'No payees are assigned to this gig.';
+  } catch (error) {
+    if (!request.signal.aborted) paymentFeedback.textContent = error instanceof Error ? error.message : 'Unable to load payees.';
+  } finally {
+    if (!request.signal.aborted) loadPayees.disabled = paymentSave.disabled = false;
+  }
+});
+
+paymentForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const gig = closeoutGig.value;
+  const payee = paymentPayee.value === '' ? undefined : payees[Number(paymentPayee.value)];
+  if (!gig || !payee || paymentSave.disabled) return;
+  const fields = new FormData(paymentForm);
+  const body = { ...Object.fromEntries(fields), kind: payee.kind, payee_id: payee.id,
+    role: payee.role, allow_additional: fields.has('allow_additional') };
+  const fingerprint = JSON.stringify(body);
+  if (paymentDraft?.fingerprint !== fingerprint) paymentDraft = { request_id: crypto.randomUUID(), fingerprint };
+  const request = new AbortController();
+  paymentRequest = request;
+  loadPayees.disabled = paymentSave.disabled = true;
+  paymentFeedback.textContent = 'Recording payment…';
+  try {
+    const response = await fetch(`/api/v1/closeout/${encodeURIComponent(gig)}/payments`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, request_id: paymentDraft.request_id }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse(response);
+    if (request.signal.aborted) return;
+    closeoutGig.dispatchEvent(new Event('change'));
+    paymentFeedback.textContent = 'Payment recorded.';
+  } catch (error) {
+    if (!request.signal.aborted) paymentFeedback.textContent = error instanceof Error ? error.message : 'Unable to record payment.';
+  } finally {
+    if (!request.signal.aborted) loadPayees.disabled = paymentSave.disabled = false;
   }
 });

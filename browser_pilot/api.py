@@ -373,6 +373,53 @@ def list_closeout(status: Literal["open", "draft", "closed"] = "open", offset: i
     return {"gigs": gigs[:50], "next_offset": offset + 50 if len(gigs) > 50 else None}
 
 
+class PayeePayment(BaseModel):
+    request_id: UUID
+    kind: Literal["musician", "agent", "sound"]
+    payee_id: UUID
+    role: str | None = Field(default=None, max_length=120)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    paid_on: date
+    method: Literal["Check", "Zelle", "Cash", "Venmo", "Other"]
+    reference: str = Field(default="", max_length=1000)
+    allow_additional: StrictBool = False
+
+
+@app.get("/api/v1/closeout/{gig_id}/payees")
+def list_payees(gig_id: UUID, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        gig_filter = f"eq.{gig_id}"
+        gigs = rows(client, "gigs", authorization, select="agent_id,sound_tech_id", id=gig_filter)
+        if not gigs:
+            raise HTTPException(404, "Gig not found.")
+        links = rows(client, "gig_musicians", authorization,
+                     select="role,musicians:musician_id(id,display_name)", gig_id=gig_filter)
+        payees = [{"kind": "musician", "role": link["role"], **link["musicians"]}
+                  for link in links if link.get("musicians") and link["musicians"].get("display_name")]
+        for table, kind, field in (("agents", "agent", "agent_id"), ("sound_techs", "sound", "sound_tech_id")):
+            identifier = gigs[0][field]
+            if identifier:
+                people = rows(client, table, authorization, select="id,display_name", id=f"eq.{identifier}")
+                payees.extend({"kind": kind, "role": None, **person} for person in people if person.get("display_name"))
+    return {"payees": payees}
+
+
+@app.post("/api/v1/closeout/{gig_id}/payments")
+def record_payee_payment(gig_id: UUID, payment: PayeePayment,
+                         authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_CLOSEOUT_ENABLED") != "1":
+            raise HTTPException(503, "Closeout edits are disabled in this environment.")
+        payment_id = upstream(client, "POST", "/rest/v1/rpc/prs_browser_record_payee_payment",
+                              headers={"Authorization": authorization},
+                              json={"p_gig_id": str(gig_id), "p_payload": payment.model_dump(mode="json")})
+    if payment_id is None:
+        raise HTTPException(409, "The payee or gig is unavailable, or a payment already exists. Verify before recording an additional payment.")
+    return {"payment_id": payment_id}
+
+
 class CloseoutReceipt(BaseModel):
     request_id: UUID
     received_on: date
