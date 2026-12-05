@@ -169,6 +169,19 @@ def save_booking_draft(draft: DraftInput, authorization: str | None = Header(def
     return saved[0]
 
 
+@app.post("/api/v1/bookings/drafts/{draft_id}/submit")
+def submit_booking_draft(draft_id: UUID, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_draft_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_SUBMISSION_ENABLED") != "1":
+            raise HTTPException(503, "Booking submission is disabled in this environment.")
+        gig_id = upstream(client, "POST", "/rest/v1/rpc/prs_submit_browser_booking",
+                          headers={"Authorization": authorization}, json={"p_draft_id": str(draft_id)})
+    if gig_id is None:
+        raise HTTPException(404, "Booking draft not found.")
+    return {"gig_id": gig_id}
+
+
 @app.get("/api/v1/schedule")
 def schedule(view: Literal["all", "player", "sound"] = "player",
              period: Literal["upcoming", "past"] = "upcoming",

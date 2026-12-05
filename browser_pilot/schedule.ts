@@ -21,6 +21,7 @@ const signIn = login.querySelector<HTMLButtonElement>('button')!;
 const bookingPanel = document.querySelector<HTMLDetailsElement>('#booking-panel')!;
 const booking = document.querySelector<HTMLFormElement>('#booking')!;
 const bookingResult = document.querySelector<HTMLParagraphElement>('#booking-result')!;
+const submitBooking = document.querySelector<HTMLButtonElement>('#submit-booking')!;
 const saveDraft = document.querySelector<HTMLButtonElement>('#save-draft')!;
 const draftList = document.querySelector<HTMLUListElement>('#drafts')!;
 const loadDrafts = document.querySelector<HTMLButtonElement>('#load-drafts')!;
@@ -128,6 +129,7 @@ function clearBooking() {
   saveDraft.hidden = true;
   saveDraft.disabled = false;
   currentDraft = undefined;
+  submitBooking.hidden = true;
   bookingPanel.hidden = true;
   bookingPanel.open = false;
   bookingResult.textContent = '';
@@ -196,6 +198,7 @@ document.querySelector('#logout')?.addEventListener('click', signOut);
 booking.addEventListener('input', () => {
   bookingRequest?.abort();
   currentDraft = undefined;
+  submitBooking.hidden = true;
   saveDraft.hidden = true;
   saveDraft.disabled = false;
   bookingResult.textContent = '';
@@ -260,7 +263,9 @@ saveDraft.addEventListener('click', async () => {
     });
     await readResponse<Draft>(response);
     if (request.signal.aborted) return;
-    bookingResult.textContent = 'Draft saved. You can reopen it from saved drafts.';
+    bookingResult.textContent = 'Draft saved. Staging submission creates a basic gig without calendar updates or emails.';
+    submitBooking.hidden = false;
+    submitBooking.disabled = false;
     saveDraft.hidden = true;
   } catch (error) {
     if (!request.signal.aborted) {
@@ -295,6 +300,8 @@ loadDrafts.addEventListener('click', async () => {
         }
         // A reopened draft becomes a new submission only after the user edits it.
         currentDraft = draft;
+        submitBooking.hidden = false;
+        submitBooking.disabled = false;
         saveDraft.hidden = true;
         saveDraft.disabled = false;
         bookingResult.textContent = 'Draft reopened. Preview it to review the booking.';
@@ -310,5 +317,28 @@ loadDrafts.addEventListener('click', async () => {
     }
   } finally {
     if (!request.signal.aborted) loadDrafts.disabled = false;
+  }
+});
+
+submitBooking.addEventListener('click', async () => {
+  if (!currentDraft) return;
+  const draftId = currentDraft.id;
+  bookingRequest?.abort();
+  const request = new AbortController();
+  bookingRequest = request;
+  submitBooking.disabled = true;
+  bookingResult.textContent = 'Creating staging gig…';
+  try {
+    await readResponse<{ gig_id: string }>(await fetch(`/api/v1/bookings/drafts/${draftId}/submit`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+    }));
+    if (request.signal.aborted) return;
+    submitBooking.hidden = true;
+    bookingResult.textContent = 'Staging gig created. Refresh the schedule to view it.';
+  } catch (error) {
+    if (!request.signal.aborted) {
+      bookingResult.textContent = error instanceof Error ? error.message : 'Unable to create the staging gig.';
+      submitBooking.disabled = false;
+    }
   }
 });
