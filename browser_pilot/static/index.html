@@ -52,6 +52,17 @@
         <button type="button" id="delete-staging-gig" disabled>Delete pilot gig</button>
         <p id="gig-edit-status" role="status"></p>
       </form>
+      <details id="deposit-editor" hidden>
+        <summary>Deposit schedule</summary>
+        <button type="button" id="load-deposits">Load deposits</button>
+        <form id="deposit-form" hidden>
+          <div id="deposit-rows"></div>
+          <button type="button" id="add-deposit">Add deposit</button>
+          <button type="button" id="remove-deposit">Remove last deposit</button>
+          <button type="submit">Save staging deposit schedule</button>
+        </form>
+        <p id="deposit-result" role="status"></p>
+      </details>
       <details id="private-event-editor" hidden>
         <summary>Private-event contract details</summary>
         <button type="button" id="load-private-event">Load private details</button>

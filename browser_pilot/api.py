@@ -523,6 +523,47 @@ def update_gig_editor(gig_id: UUID, changes: GigEdit, authorization: str | None 
     return call_gig_editor(gig_id, authorization, changes)
 
 
+class DepositDetails(BaseModel):
+    amount: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    due_date: date
+    is_percentage: StrictBool
+
+
+class DepositSchedule(BaseModel):
+    version: str = Field(pattern=r"^[0-9a-f]{32}$")
+    deposits: list[DepositDetails] = Field(max_length=4)
+
+
+@app.get("/api/v1/gig-editor/{gig_id}/deposits")
+def get_gig_deposits(gig_id: UUID, authorization: str | None = Header(default=None)):
+    return call_deposit_schedule(gig_id, authorization)
+
+
+@app.put("/api/v1/gig-editor/{gig_id}/deposits")
+def save_gig_deposits(gig_id: UUID, schedule: DepositSchedule,
+                     authorization: str | None = Header(default=None)):
+    return call_deposit_schedule(gig_id, authorization, schedule)
+
+
+def call_deposit_schedule(gig_id, authorization, schedule=None):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if schedule is not None:
+            if os.getenv("PRS_BROWSER_STAGING_GIG_EDITS_ENABLED") != "1":
+                raise HTTPException(503, "Deposit editing is disabled in this environment.")
+            if any(deposit.is_percentage and deposit.amount > 100 for deposit in schedule.deposits):
+                raise HTTPException(422, "A percentage deposit must be between 0 and 100.")
+        result = upstream(client, "POST", "/rest/v1/rpc/prs_browser_edit_deposits",
+                          headers={"Authorization": authorization},
+                          json={"p_gig_id": str(gig_id),
+                                "p_changes": schedule.model_dump(mode="json") if schedule is not None else None})
+    if result is None:
+        if schedule is None:
+            raise HTTPException(404, "Gig not found.")
+        raise HTTPException(409, "The schedule changed, has unsupported numbering, or includes a deposit with a receipt.")
+    return result
+
+
 class PrivateEventDetails(BaseModel):
     version: str = Field(pattern=r"^(new|[0-9a-f]{32})$")
     client_name: str = Field(default="", max_length=240)

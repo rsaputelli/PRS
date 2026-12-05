@@ -883,6 +883,7 @@ let editingGig: EditableGig | undefined;
 function resetGigEditor() {
   resetStaffingEditor();
   resetPrivateEvent();
+  resetDepositEditor();
   gigEditRequest?.abort();
   editingGig = undefined;
   gigEditor.reset();
@@ -914,6 +915,7 @@ async function openGigEditor(id: string) {
     editingGig = result;
     staffingEditor.hidden = false;
     privateEventEditor.hidden = result.is_private !== true;
+    depositEditor.hidden = false;
     saveGigEdit.disabled = deleteGig.disabled = false;
     gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
     gigEditor.querySelector('input')?.focus();
@@ -1325,4 +1327,108 @@ privateEventForm.addEventListener('submit', event => {
   if (privateEventVersion && !privateEventSave.disabled) {
     void requestPrivateEvent({ ...Object.fromEntries(new FormData(privateEventForm)), version: privateEventVersion });
   }
+});
+
+type GigDeposit = { seq?: number; due_date: string; amount: string | number; is_percentage: boolean };
+const depositEditor = document.querySelector<HTMLDetailsElement>('#deposit-editor')!;
+const depositLoad = document.querySelector<HTMLButtonElement>('#load-deposits')!;
+const depositForm = document.querySelector<HTMLFormElement>('#deposit-form')!;
+const depositRows = document.querySelector<HTMLDivElement>('#deposit-rows')!;
+const depositAdd = document.querySelector<HTMLButtonElement>('#add-deposit')!;
+const depositRemove = document.querySelector<HTMLButtonElement>('#remove-deposit')!;
+const depositSave = depositForm.querySelector<HTMLButtonElement>('button[type=submit]')!;
+const depositResult = document.querySelector<HTMLParagraphElement>('#deposit-result')!;
+let depositRequest: AbortController | undefined;
+let depositVersion: string | undefined;
+
+function updateDepositButtons(busy = false) {
+  depositLoad.disabled = depositSave.disabled = busy;
+  depositAdd.disabled = busy || depositRows.children.length >= 4;
+  depositRemove.disabled = busy || depositRows.children.length === 0;
+}
+
+function resetDepositEditor() {
+  depositRequest?.abort();
+  depositVersion = undefined;
+  depositRows.replaceChildren();
+  depositEditor.hidden = depositForm.hidden = true;
+  depositEditor.open = false;
+  depositResult.textContent = '';
+  updateDepositButtons();
+}
+
+function addDepositRow(deposit?: GigDeposit) {
+  const row = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = `Deposit ${depositRows.children.length + 1}`;
+  row.append(legend);
+  const fields = [
+    { name: 'due_date', label: 'Due date', type: 'date', value: deposit?.due_date ?? '' },
+    { name: 'amount', label: 'Amount', type: 'number', value: String(deposit?.amount ?? '') },
+    { name: 'is_percentage', label: 'Percentage of fee', type: 'checkbox', value: '' },
+  ];
+  for (const field of fields) {
+    const label = document.createElement('label');
+    label.textContent = field.label;
+    const input = document.createElement('input');
+    input.name = field.name;
+    input.type = field.type;
+    input.value = field.value;
+    if (field.type === 'checkbox') input.checked = deposit?.is_percentage ?? false;
+    else input.required = true;
+    if (field.type === 'number') {
+      input.min = '0';
+      input.step = '0.01';
+    }
+    label.append(input);
+    row.append(label);
+  }
+  depositRows.append(row);
+}
+
+async function requestDepositSchedule(changes?: GigDeposit[]) {
+  if (!editingGig) return;
+  depositRequest?.abort();
+  const request = new AbortController();
+  depositRequest = request;
+  updateDepositButtons(true);
+  depositResult.textContent = changes ? 'Saving deposit schedule…' : 'Loading deposit schedule…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}/deposits`, {
+      method: changes ? 'PUT' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: changes ? JSON.stringify({ version: depositVersion, deposits: changes }) : undefined,
+      signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const schedule = await readResponse<{ version: string; deposits: GigDeposit[] }>(response);
+    if (request.signal.aborted) return;
+    depositVersion = schedule.version;
+    depositRows.replaceChildren();
+    for (const deposit of schedule.deposits) addDepositRow(deposit);
+    depositForm.hidden = false;
+    depositResult.textContent = changes ? 'Deposit schedule saved.' : '';
+  } catch (error) {
+    if (!request.signal.aborted) depositResult.textContent = error instanceof Error ? error.message : 'Unable to load or save deposits.';
+  } finally {
+    if (!request.signal.aborted) updateDepositButtons();
+  }
+}
+
+depositLoad.addEventListener('click', () => requestDepositSchedule());
+depositAdd.addEventListener('click', () => { addDepositRow(); updateDepositButtons(); });
+depositRemove.addEventListener('click', () => { depositRows.lastElementChild?.remove(); updateDepositButtons(); });
+depositForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!depositVersion || depositSave.disabled) return;
+  const changes = Array.from(depositRows.children).map(row => ({
+    due_date: row.querySelector<HTMLInputElement>('[name=due_date]')!.value,
+    amount: row.querySelector<HTMLInputElement>('[name=amount]')!.value,
+    is_percentage: row.querySelector<HTMLInputElement>('[name=is_percentage]')!.checked,
+  }));
+  void requestDepositSchedule(changes);
 });
