@@ -875,6 +875,7 @@ type EditableGig = {
 } & Record<string, string | boolean | number | GigReference[] | null>;
 const gigEditor = document.querySelector<HTMLFormElement>('#gig-editor')!;
 const gigEditStatus = document.querySelector<HTMLParagraphElement>('#gig-edit-status')!;
+const calendarSync = document.querySelector<HTMLButtonElement>('#sync-staging-calendar')!;
 const deleteGig = document.querySelector<HTMLButtonElement>('#delete-staging-gig')!;
 const saveGigEdit = gigEditor.querySelector<HTMLButtonElement>('button[type=submit]')!;
 let gigEditRequest: AbortController | undefined;
@@ -888,7 +889,7 @@ function resetGigEditor() {
   editingGig = undefined;
   gigEditor.reset();
   gigEditor.hidden = true;
-  deleteGig.disabled = true;
+  deleteGig.disabled = calendarSync.disabled = true;
   gigEditStatus.textContent = '';
 }
 
@@ -916,7 +917,7 @@ async function openGigEditor(id: string) {
     staffingEditor.hidden = false;
     privateEventEditor.hidden = result.is_private !== true;
     depositEditor.hidden = false;
-    saveGigEdit.disabled = deleteGig.disabled = false;
+    saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = false;
     gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
     gigEditor.querySelector('input')?.focus();
   } catch (error) {
@@ -944,7 +945,7 @@ gigEditor.addEventListener('submit', async event => {
   const body = { ...Object.fromEntries(form), version: editingGig.version,
     fee: form.get('fee') || null, venue_id: form.get('venue_id') || null,
     agent_id: form.get('agent_id') || null, is_private: form.has('is_private') };
-  saveGigEdit.disabled = deleteGig.disabled = true;
+  saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = true;
   gigEditStatus.textContent = 'Saving staging changes…';
   try {
     const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}`, {
@@ -962,7 +963,7 @@ gigEditor.addEventListener('submit', async event => {
   } catch (error) {
     if (!request.signal.aborted) {
       gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to save changes.';
-      saveGigEdit.disabled = deleteGig.disabled = false;
+      saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = false;
     }
   }
 });
@@ -1057,7 +1058,7 @@ deleteGig.addEventListener('click', async () => {
   if (!window.confirm('Permanently delete this gig and its related staging records?')) return;
   const request = new AbortController();
   gigEditRequest = request;
-  saveGigEdit.disabled = deleteGig.disabled = true;
+  saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = true;
   gigEditStatus.textContent = 'Deleting pilot gig…';
   try {
     const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(gig.id)}/delete`, {
@@ -1075,7 +1076,7 @@ deleteGig.addEventListener('click', async () => {
   } catch (error) {
     if (!request.signal.aborted) {
       gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to delete gig.';
-      saveGigEdit.disabled = deleteGig.disabled = false;
+      saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = false;
     }
   }
 });
@@ -1431,4 +1432,30 @@ depositForm.addEventListener('submit', event => {
     is_percentage: row.querySelector<HTMLInputElement>('[name=is_percentage]')!.checked,
   }));
   void requestDepositSchedule(changes);
+});
+
+calendarSync.addEventListener('click', async () => {
+  const gig = editingGig;
+  if (!gig || calendarSync.disabled) return;
+  const request = new AbortController();
+  gigEditRequest = request;
+  saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = true;
+  gigEditStatus.textContent = 'Syncing saved gig to the staging calendar…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(gig.id)}/calendar`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const result = await readResponse<{ action: 'created' | 'updated' }>(response);
+    if (!request.signal.aborted) gigEditStatus.textContent = `Staging calendar event ${result.action}.`;
+  } catch (error) {
+    if (!request.signal.aborted) gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to sync the calendar.';
+  } finally {
+    if (!request.signal.aborted) saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = false;
+  }
 });

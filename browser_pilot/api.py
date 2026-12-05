@@ -644,6 +644,44 @@ def update_gig_staffing(gig_id: UUID, edit: StaffingEdit, authorization: str | N
     return {"saved": True}
 
 
+@app.post("/api/v1/gig-editor/{gig_id}/calendar")
+def sync_gig_calendar(gig_id: UUID, authorization: str | None = Header(default=None)):
+    calendar_id = os.getenv("PRS_BROWSER_STAGING_CALENDAR_ID", "").strip()
+    credential_path = os.getenv("PRS_BROWSER_STAGING_CALENDAR_CREDENTIALS", "").strip()
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if (os.getenv("PRS_BROWSER_STAGING_CALENDAR_ENABLED") != "1" or not calendar_id
+                or calendar_id.lower() == "primary" or not credential_path):
+            raise HTTPException(503, "Staging calendar sync is disabled or awaiting configuration.")
+        gig_filter = f"eq.{gig_id}"
+        gigs = rows(client, "gigs", authorization, select=f"{GIG_FIELDS},notes", id=gig_filter)
+        if not gigs:
+            raise HTTPException(404, "Gig not found.")
+        gig = gigs[0]
+        if calendar_times(gig) is None:
+            raise HTTPException(422, "Enter valid gig times before syncing the calendar.")
+        venue_id = gig.get("venue_id")
+        if venue_id:
+            venues = rows(client, "venues", authorization, select="name,address_line1,address_line2,city,state",
+                          id=f"eq.{venue_id}")
+            if venues:
+                venue = venues[0]
+                gig.update(venue_name=venue.get("name"), venue_city=venue.get("city"), venue_state=venue.get("state"),
+                           venue_address=", ".join(filter(None, (venue.get("address_line1"), venue.get("address_line2")))))
+        assignments = rows(client, "gig_musicians", authorization,
+                           select="role,musicians:musician_id(display_name,stage_name)", gig_id=gig_filter)
+        gig["lineup"] = [{"role": row["role"], "name": row["musicians"].get("display_name"),
+                          "stage_name": row["musicians"].get("stage_name")}
+                         for row in assignments if row.get("musicians")]
+    try:
+        from browser_pilot.calendar_sync import calendar_service, sync_gig_event
+
+        action = sync_gig_event(calendar_service(credential_path), calendar_id, gig, str(gig_id))
+    except Exception as exc:
+        raise HTTPException(502, "The staging calendar could not be updated.") from exc
+    return {"action": action}
+
+
 class GigDeletion(BaseModel):
     version: str = Field(pattern=r"^[0-9a-f]{32}$")
 
