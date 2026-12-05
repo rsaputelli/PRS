@@ -32,6 +32,21 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <details id="booking-panel" hidden>
+        <summary>Preview a new booking</summary>
+        <p>Review the booking before saving is enabled.</p>
+        <form id="booking">
+          <label>Title<input name="title" maxlength="200"></label>
+          <label>Date<input name="event_date" type="date" required></label>
+          <label>Start (Eastern)<input name="start_time" type="time" required></label>
+          <label>End (Eastern)<input name="end_time" type="time" required></label>
+          <label>Status<select name="contract_status"><option>Hold</option><option>Pending</option><option>Confirmed</option></select></label>
+          <label><span><input type="checkbox" name="is_private"> Private event</span></label>
+          <label><span><input type="checkbox" name="notify_players"> Notify players when saved</span></label>
+          <button type="submit">Preview booking</button>
+        </form>
+        <p id="booking-result" role="status"></p>
+      </details>
     </section>
     <p id="message" role="status" aria-live="polite"></p>
   </main>

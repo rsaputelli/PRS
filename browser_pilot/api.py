@@ -17,6 +17,16 @@ BAND_TIME_ZONE = ZoneInfo("America/New_York")
 GIG_FIELDS = "id,title,event_date,start_time,end_time,venue_id,contract_status"
 
 
+class BookingInput(BaseModel):
+    title: str = Field(default="", max_length=200)
+    event_date: date
+    start_time: time
+    end_time: time
+    contract_status: Literal["Pending", "Hold", "Confirmed"] = "Hold"
+    is_private: bool = False
+    notify_players: bool = False
+
+
 class Credentials(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=1024)
@@ -83,6 +93,37 @@ def calendar_times(gig):
     return {"start": start.astimezone(UTC).isoformat(), "end": end.astimezone(UTC).isoformat()}
 
 
+def require_admin(client, authorization, actor):
+    profiles = rows(client, "profiles", authorization, select="role", id=actor)
+    if not any(profile["role"] == "admin" for profile in profiles):
+        raise HTTPException(403, "This action is available to administrators only.")
+
+
+@app.post("/api/v1/bookings/preview")
+def preview_booking(booking: BookingInput, authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Sign in to preview the booking.")
+    with supabase() as client:
+        user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
+        require_admin(client, authorization, f"eq.{user['id']}")
+
+    if any(value.tzinfo is not None for value in (booking.start_time, booking.end_time)):
+        raise HTTPException(422, "Enter local Eastern start and end times.")
+    calendar = calendar_times(booking.model_dump(mode="json"))
+    if calendar is None:
+        raise HTTPException(422, "Start and end times must be different.")
+    return {
+        "title": booking.title.strip() or "Untitled gig",
+        "date": booking.event_date,
+        "start_time": booking.start_time,
+        "end_time": booking.end_time,
+        "contract_status": booking.contract_status,
+        "is_private": booking.is_private,
+        "notify_players": booking.notify_players,
+        "ends_next_day": booking.end_time < booking.start_time,
+    }
+
+
 @app.get("/api/v1/schedule")
 def schedule(view: Literal["all", "player", "sound"] = "player",
              period: Literal["upcoming", "past"] = "upcoming",
@@ -95,9 +136,7 @@ def schedule(view: Literal["all", "player", "sound"] = "player",
         user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
         actor = f"eq.{user['id']}"
         if view == "all":
-            profiles = rows(client, "profiles", authorization, select="role", id=actor)
-            if not any(profile["role"] == "admin" for profile in profiles):
-                raise HTTPException(403, "All gigs is available to administrators only.")
+            require_admin(client, authorization, actor)
             gigs = rows(client, "gigs", authorization, select=GIG_FIELDS, event_date=date_filter)
         else:
             table = "musicians" if view == "player" else "sound_techs"

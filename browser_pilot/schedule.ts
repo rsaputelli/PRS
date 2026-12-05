@@ -18,6 +18,10 @@ const status = document.querySelector<HTMLSelectElement>('#status')!;
 const list = document.querySelector<HTMLUListElement>('#gigs')!;
 const message = document.querySelector<HTMLParagraphElement>('#message')!;
 const signIn = login.querySelector<HTMLButtonElement>('button')!;
+const bookingPanel = document.querySelector<HTMLDetailsElement>('#booking-panel')!;
+const booking = document.querySelector<HTMLFormElement>('#booking')!;
+const bookingResult = document.querySelector<HTMLParagraphElement>('#booking-result')!;
+let bookingRequest: AbortController | undefined;
 let token = '';
 let gigs: Gig[] = [];
 let pending: AbortController | undefined;
@@ -33,6 +37,8 @@ async function readResponse<T>(response: Response): Promise<T> {
 function signOut() {
   pending?.abort();
   pending = undefined;
+  clearBooking();
+  booking.reset();
   token = '';
   gigs = [];
   list.replaceChildren();
@@ -108,7 +114,15 @@ function render() {
     : 'No gigs match this view.';
 }
 
+function clearBooking() {
+  bookingRequest?.abort();
+  bookingPanel.hidden = true;
+  bookingPanel.open = false;
+  bookingResult.textContent = '';
+}
+
 async function loadSchedule() {
+  clearBooking();
   pending?.abort();
   const request = new AbortController();
   pending = request;
@@ -128,6 +142,7 @@ async function loadSchedule() {
     const result = await readResponse<{ gigs: Gig[] }>(response);
     if (request.signal.aborted) return;
     gigs = result.gigs;
+    bookingPanel.hidden = view.value !== 'all';
     pending = undefined;
     render();
   } catch (error) {
@@ -165,3 +180,45 @@ period.addEventListener('change', loadSchedule);
 search.addEventListener('input', render);
 status.addEventListener('change', render);
 document.querySelector('#logout')?.addEventListener('click', signOut);
+
+booking.addEventListener('input', () => {
+  bookingRequest?.abort();
+  bookingResult.textContent = '';
+});
+
+booking.addEventListener('submit', async event => {
+  event.preventDefault();
+  bookingRequest?.abort();
+  const request = new AbortController();
+  bookingRequest = request;
+  const values = new FormData(booking);
+  const body = { ...Object.fromEntries(values), is_private: values.has('is_private'),
+    notify_players: values.has('notify_players') };
+  bookingResult.textContent = 'Checking booking…';
+  try {
+    const response = await fetch('/api/v1/bookings/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const result = await readResponse<{
+      title: string; date: string; start_time: string; end_time: string; contract_status: string;
+      is_private: boolean; notify_players: boolean; ends_next_day: boolean;
+    }>(response);
+    if (request.signal.aborted) return;
+    bookingResult.textContent = [
+      result.title, result.date, `${formatTime(result.start_time)} – ${formatTime(result.end_time)}${result.ends_next_day ? ' next day' : ''}`,
+      result.contract_status, result.is_private ? 'Private event' : 'Public event',
+      result.notify_players ? 'Player emails selected' : 'Player emails off', 'Preview only',
+    ].join(' · ');
+  } catch (error) {
+    if (!request.signal.aborted) {
+      bookingResult.textContent = error instanceof Error ? error.message : 'Unable to preview booking.';
+    }
+  }
+});
