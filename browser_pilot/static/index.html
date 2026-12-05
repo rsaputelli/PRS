@@ -42,6 +42,11 @@
         <label>Status<select name="contract_status" required>
           <option value="">Select a status</option><option>Pending</option><option>Hold</option><option>Confirmed</option>
         </select></label>
+        <label>Venue<select name="venue_id"></select></label>
+        <label>Booking agent<select name="agent_id"></select></label>
+        <label>Fee<input name="fee" type="number" min="0" max="9999999999.99" step="0.01"></label>
+        <label><span><input type="checkbox" name="is_private"> Private event</span></label>
+        <label>Notes<textarea name="notes" maxlength="5000"></textarea></label>
         <button type="submit">Save staging changes</button>
         <button type="button" id="cancel-gig-edit">Cancel</button>
         <button type="button" id="delete-staging-gig" disabled>Delete pilot gig</button>

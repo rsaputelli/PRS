@@ -501,6 +501,11 @@ class GigEdit(BaseModel):
     start_time: time
     end_time: time
     contract_status: Literal["Pending", "Hold", "Confirmed"]
+    venue_id: UUID | None = None
+    agent_id: UUID | None = None
+    fee: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    is_private: StrictBool | None = None
+    notes: str | None = Field(default=None, max_length=5000)
     version: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
@@ -576,6 +581,16 @@ def delete_staging_gig(gig_id: UUID, deletion: GigDeletion,
     return {"deleted": True}
 
 
+def gig_reference_choices(client, authorization, table, label):
+    choices = []
+    while True:
+        page = rows(client, table, authorization, select=f"id,{label}", order=f"{label}.asc,id.asc",
+                    offset=len(choices), limit=200)
+        choices.extend({"id": row["id"], "label": row[label]} for row in page)
+        if len(page) < 200:
+            return choices
+
+
 def call_gig_editor(gig_id, authorization, changes=None):
     with supabase() as client:
         authorize_directory_access(client, authorization)
@@ -584,7 +599,10 @@ def call_gig_editor(gig_id, authorization, changes=None):
         gig = upstream(client, "POST", "/rest/v1/rpc/prs_browser_edit_gig",
                        headers={"Authorization": authorization},
                        json={"p_gig_id": str(gig_id),
-                             "p_changes": changes.model_dump(mode="json") if changes is not None else None})
+                             "p_changes": changes.model_dump(mode="json", exclude_unset=True) if changes is not None else None})
+        if gig is not None and changes is None:
+            gig["venues"] = gig_reference_choices(client, authorization, "venues", "name")
+            gig["agents"] = gig_reference_choices(client, authorization, "agents", "display_name")
     if gig is None:
         if changes is not None:
             raise HTTPException(409, "The gig changed or is unavailable. Reopen it before editing.")

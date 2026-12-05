@@ -868,7 +868,11 @@ downloadContract.addEventListener('click', async () => {
   }
 });
 
-type EditableGig = { id: string; version: string } & Record<string, string | null>;
+type GigReference = { id: string; label: string | null };
+type EditableGig = {
+  id: string; version: string; venue_id: string | null; agent_id: string | null;
+  venues: GigReference[]; agents: GigReference[];
+} & Record<string, string | boolean | number | GigReference[] | null>;
 const gigEditor = document.querySelector<HTMLFormElement>('#gig-editor')!;
 const gigEditStatus = document.querySelector<HTMLParagraphElement>('#gig-edit-status')!;
 const deleteGig = document.querySelector<HTMLButtonElement>('#delete-staging-gig')!;
@@ -897,9 +901,14 @@ async function openGigEditor(id: string) {
     const result = await readResponse<EditableGig>(
       await fetchCloseout(`/api/v1/gig-editor/${encodeURIComponent(id)}`, request));
     if (request.signal.aborted) return;
-    for (const name of new FormData(gigEditor).keys()) {
-      const field = gigEditor.elements.namedItem(name);
-      if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = result[name] ?? '';
+    fillGigReference('venue_id', result.venues, result.venue_id);
+    fillGigReference('agent_id', result.agents, result.agent_id);
+    for (const field of Array.from(gigEditor.elements)) {
+      if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+        field.checked = result[field.name] === true;
+      } else if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) {
+        field.value = String(result[field.name] ?? '');
+      }
     }
     editingGig = result;
     staffingEditor.hidden = false;
@@ -911,13 +920,26 @@ async function openGigEditor(id: string) {
   }
 }
 
+function fillGigReference(name: string, choices: GigReference[], selected: string | null) {
+  const field = gigEditor.elements.namedItem(name);
+  if (!(field instanceof HTMLSelectElement)) return;
+  field.replaceChildren(new Option('Unassigned', ''), ...choices.map(choice =>
+    new Option(choice.label || 'Unnamed', String(choice.id))));
+  if (selected && !choices.some(choice => String(choice.id) === String(selected))) {
+    field.add(new Option('Current selection', String(selected)));
+  }
+}
+
 document.querySelector('#cancel-gig-edit')?.addEventListener('click', resetGigEditor);
 gigEditor.addEventListener('submit', async event => {
   event.preventDefault();
   if (!editingGig || saveGigEdit.disabled) return;
   const request = new AbortController();
   gigEditRequest = request;
-  const body = { ...Object.fromEntries(new FormData(gigEditor)), version: editingGig.version };
+  const form = new FormData(gigEditor);
+  const body = { ...Object.fromEntries(form), version: editingGig.version,
+    fee: form.get('fee') || null, venue_id: form.get('venue_id') || null,
+    agent_id: form.get('agent_id') || null, is_private: form.has('is_private') };
   saveGigEdit.disabled = deleteGig.disabled = true;
   gigEditStatus.textContent = 'Saving staging changes…';
   try {
