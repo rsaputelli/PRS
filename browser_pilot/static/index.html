@@ -52,6 +52,22 @@
         <button type="button" id="delete-staging-gig" disabled>Delete pilot gig</button>
         <p id="gig-edit-status" role="status"></p>
       </form>
+      <details id="private-event-editor" hidden>
+        <summary>Private-event contract details</summary>
+        <button type="button" id="load-private-event">Load private details</button>
+        <form id="private-event-form" hidden>
+          <label>Client name<input name="client_name" maxlength="240"></label>
+          <label>Client email<input name="client_email" type="email" maxlength="320"></label>
+          <label>Client phone<input name="client_phone" type="tel" maxlength="80"></label>
+          <label>Mailing address<textarea name="client_mailing_address" maxlength="1000"></textarea></label>
+          <label>Organizer<input name="organizer" maxlength="240"></label>
+          <label>Event type<input name="event_type" maxlength="120"></label>
+          <label>Honoree<input name="honoree" maxlength="240"></label>
+          <label>Special instructions<textarea name="special_instructions" maxlength="5000"></textarea></label>
+          <button type="submit">Save staging details</button>
+        </form>
+        <p id="private-event-result" role="status"></p>
+      </details>
       <details id="staffing-editor" hidden>
         <summary>Edit gig staffing</summary>
         <button type="button" id="load-gig-staffing">Load lineup</button>

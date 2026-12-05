@@ -523,6 +523,47 @@ def update_gig_editor(gig_id: UUID, changes: GigEdit, authorization: str | None 
     return call_gig_editor(gig_id, authorization, changes)
 
 
+class PrivateEventDetails(BaseModel):
+    version: str = Field(pattern=r"^(new|[0-9a-f]{32})$")
+    client_name: str = Field(default="", max_length=240)
+    client_email: str = Field(default="", max_length=320)
+    client_phone: str = Field(default="", max_length=80)
+    client_mailing_address: str = Field(default="", max_length=1000)
+    organizer: str = Field(default="", max_length=240)
+    event_type: str = Field(default="", max_length=120)
+    honoree: str = Field(default="", max_length=240)
+    special_instructions: str = Field(default="", max_length=5000)
+
+
+@app.get("/api/v1/gig-editor/{gig_id}/private-event")
+def get_private_event(gig_id: UUID, authorization: str | None = Header(default=None)):
+    return call_private_event(gig_id, authorization)
+
+
+@app.put("/api/v1/gig-editor/{gig_id}/private-event")
+def save_private_event(gig_id: UUID, details: PrivateEventDetails,
+                       authorization: str | None = Header(default=None)):
+    return call_private_event(gig_id, authorization, details)
+
+
+def call_private_event(gig_id, authorization, details=None):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if details is not None and os.getenv("PRS_BROWSER_STAGING_GIG_EDITS_ENABLED") != "1":
+            raise HTTPException(503, "Private-event editing is disabled in this environment.")
+        payload = None if details is None else {
+            field: value.strip() or None for field, value in details.model_dump().items()
+        }
+        event = upstream(client, "POST", "/rest/v1/rpc/prs_browser_edit_private_event",
+                         headers={"Authorization": authorization},
+                         json={"p_gig_id": str(gig_id), "p_changes": payload})
+    if event is None:
+        if details is None:
+            raise HTTPException(404, "Private gig not found.")
+        raise HTTPException(409, "The private event changed or is unavailable. Reload its details before saving.")
+    return event
+
+
 class StaffingEdit(BaseModel):
     role: str = Field(max_length=40)
     previous: UUID | None

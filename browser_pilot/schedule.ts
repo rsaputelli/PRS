@@ -882,6 +882,7 @@ let editingGig: EditableGig | undefined;
 
 function resetGigEditor() {
   resetStaffingEditor();
+  resetPrivateEvent();
   gigEditRequest?.abort();
   editingGig = undefined;
   gigEditor.reset();
@@ -912,6 +913,7 @@ async function openGigEditor(id: string) {
     }
     editingGig = result;
     staffingEditor.hidden = false;
+    privateEventEditor.hidden = result.is_private !== true;
     saveGigEdit.disabled = deleteGig.disabled = false;
     gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
     gigEditor.querySelector('input')?.focus();
@@ -1261,5 +1263,66 @@ paymentForm.addEventListener('submit', async event => {
     if (!request.signal.aborted) paymentFeedback.textContent = error instanceof Error ? error.message : 'Unable to record payment.';
   } finally {
     if (!request.signal.aborted) loadPayees.disabled = paymentSave.disabled = false;
+  }
+});
+
+type PrivateEvent = { version: string } & Record<string, string | null>;
+const privateEventEditor = document.querySelector<HTMLDetailsElement>('#private-event-editor')!;
+const privateEventForm = document.querySelector<HTMLFormElement>('#private-event-form')!;
+const privateEventLoad = document.querySelector<HTMLButtonElement>('#load-private-event')!;
+const privateEventStatus = document.querySelector<HTMLParagraphElement>('#private-event-result')!;
+const privateEventSave = privateEventForm.querySelector<HTMLButtonElement>('button')!;
+let privateEventRequest: AbortController | undefined;
+let privateEventVersion: string | undefined;
+
+function resetPrivateEvent() {
+  privateEventRequest?.abort();
+  privateEventVersion = undefined;
+  privateEventForm.reset();
+  privateEventEditor.open = false;
+  privateEventEditor.hidden = privateEventForm.hidden = true;
+  privateEventSave.disabled = privateEventLoad.disabled = false;
+  privateEventStatus.textContent = '';
+}
+
+async function requestPrivateEvent(changes?: Record<string, FormDataEntryValue | undefined>) {
+  if (!editingGig) return;
+  privateEventRequest?.abort();
+  const request = new AbortController();
+  privateEventRequest = request;
+  privateEventSave.disabled = privateEventLoad.disabled = true;
+  privateEventStatus.textContent = changes ? 'Saving details…' : 'Loading details…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}/private-event`, {
+      method: changes ? 'PUT' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: changes ? JSON.stringify(changes) : undefined, signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const data = await readResponse<PrivateEvent>(response);
+    if (request.signal.aborted) return;
+    privateEventVersion = data.version;
+    for (const field of Array.from(privateEventForm.elements)) {
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.value = data[field.name] ?? '';
+    }
+    privateEventForm.hidden = false;
+    privateEventStatus.textContent = changes ? 'Private-event details saved.' : '';
+  } catch (error) {
+    if (!request.signal.aborted) privateEventStatus.textContent = error instanceof Error ? error.message : 'Unable to load or save details.';
+  } finally {
+    if (!request.signal.aborted) privateEventSave.disabled = privateEventLoad.disabled = false;
+  }
+}
+
+privateEventLoad.addEventListener('click', () => requestPrivateEvent());
+privateEventForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (privateEventVersion && !privateEventSave.disabled) {
+    void requestPrivateEvent({ ...Object.fromEntries(new FormData(privateEventForm)), version: privateEventVersion });
   }
 });
