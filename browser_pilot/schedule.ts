@@ -130,6 +130,7 @@ function render() {
 
 function clearBooking() {
   resetVenueTools();
+  resetRoster();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -169,6 +170,7 @@ async function loadSchedule() {
     bookingPanel.hidden = view.value !== 'all';
     legacyTools.hidden = view.value !== 'all' && view.value !== 'staffing';
     venueTools.hidden = legacyTools.hidden;
+    rosterTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -458,3 +460,78 @@ venueForm.addEventListener('submit', async event => {
     if (!request.signal.aborted) loadVenues.disabled = moreVenues.disabled = saveVenue.disabled = venuePicker.disabled = false;
   }
 });
+
+type RosterPerson = {
+  display_name: string | null; first_name: string | null; last_name: string | null;
+  email: string | null; phone: string | null; active: boolean | null;
+  instrument?: string | null; company?: string | null;
+};
+const rosterTools = document.querySelector<HTMLDetailsElement>('#roster-tools')!;
+const rosterGroup = document.querySelector<HTMLSelectElement>('#roster-group')!;
+const rosterList = document.querySelector<HTMLUListElement>('#roster-list')!;
+const rosterStatus = document.querySelector<HTMLParagraphElement>('#roster-status')!;
+const loadRoster = document.querySelector<HTMLButtonElement>('#load-roster')!;
+const moreRoster = document.querySelector<HTMLButtonElement>('#more-roster')!;
+let rosterRequest: AbortController | undefined;
+let rosterOffset: number | null = null;
+
+function resetRoster() {
+  rosterRequest?.abort();
+  rosterTools.hidden = true;
+  rosterTools.open = false;
+  rosterGroup.selectedIndex = 0;
+  clearRosterResults();
+}
+
+function clearRosterResults() {
+  rosterRequest?.abort();
+  rosterList.replaceChildren();
+  rosterStatus.textContent = '';
+  rosterOffset = null;
+  loadRoster.disabled = false;
+  moreRoster.disabled = false;
+  moreRoster.hidden = true;
+}
+
+async function fetchRoster(offset: number) {
+  rosterRequest?.abort();
+  const request = new AbortController();
+  rosterRequest = request;
+  loadRoster.disabled = moreRoster.disabled = true;
+  rosterStatus.textContent = 'Loading directory…';
+  try {
+    const response = await fetch(`/api/v1/roster/${rosterGroup.value}?offset=${offset}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const result = await readResponse<{ people: RosterPerson[]; next_offset: number | null }>(response);
+    if (request.signal.aborted) return;
+    if (!offset) rosterList.replaceChildren();
+    for (const person of result.people) {
+      const item = document.createElement('li');
+      const name = document.createElement('h2');
+      name.textContent = person.display_name || [person.first_name, person.last_name].filter(Boolean).join(' ') || 'Unnamed';
+      const details = document.createElement('p');
+      details.textContent = [person.instrument, person.company, person.email, person.phone,
+        person.active === false ? 'Inactive' : ''].filter(Boolean).join(' · ');
+      item.append(name, details);
+      rosterList.append(item);
+    }
+    rosterOffset = result.next_offset;
+    moreRoster.hidden = rosterOffset === null;
+    rosterStatus.textContent = rosterList.children.length ? '' : 'No directory entries found.';
+  } catch (error) {
+    if (!request.signal.aborted) rosterStatus.textContent = error instanceof Error ? error.message : 'Unable to load the directory.';
+  } finally {
+    if (!request.signal.aborted) loadRoster.disabled = moreRoster.disabled = false;
+  }
+}
+
+rosterGroup.addEventListener('change', clearRosterResults);
+loadRoster.addEventListener('click', () => fetchRoster(0));
+moreRoster.addEventListener('click', () => { if (rosterOffset !== null) void fetchRoster(rosterOffset); });

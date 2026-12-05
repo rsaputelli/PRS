@@ -219,11 +219,25 @@ def submit_booking_draft(draft_id: UUID, authorization: str | None = Header(defa
     return {"gig_id": gig_id}
 
 
-def authorize_venue_access(client, authorization):
+def authorize_directory_access(client, authorization):
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Sign in to manage venues.")
+        raise HTTPException(401, "Sign in to manage directories.")
     user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
     require_admin(client, authorization, f"eq.{user['id']}")
+
+
+@app.get("/api/v1/roster/{group}")
+def list_roster(group: Literal["musicians", "sound_techs"], offset: int = 0,
+                authorization: str | None = Header(default=None)):
+    if offset < 0:
+        raise HTTPException(422, "Invalid starting row.")
+    fields = "id,display_name,first_name,last_name,email,phone,active"
+    fields += ",instrument" if group == "musicians" else ",company"
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        people = rows(client, group, authorization, select=fields, order="display_name.asc,id.asc",
+                      limit=101, offset=offset)
+    return {"people": people[:100], "next_offset": offset + 100 if len(people) > 100 else None}
 
 
 @app.get("/api/v1/venues")
@@ -231,7 +245,7 @@ def list_venues(offset: int = 0, authorization: str | None = Header(default=None
     if offset < 0:
         raise HTTPException(422, "Invalid starting row.")
     with supabase() as client:
-        authorize_venue_access(client, authorization)
+        authorize_directory_access(client, authorization)
         venues = rows(client, "venues", authorization, select=VENUE_FIELDS, order="name.asc,id.asc",
                       limit=101, offset=offset)
     return {"venues": venues[:100], "next_offset": offset + 100 if len(venues) > 100 else None}
@@ -242,7 +256,7 @@ def update_venue(venue_id: str, venue: VenueUpdate, authorization: str | None = 
     if not venue_id.isascii() or not venue_id.replace("-", "").isalnum():
         raise HTTPException(422, "Invalid venue ID.")
     with supabase() as client:
-        authorize_venue_access(client, authorization)
+        authorize_directory_access(client, authorization)
         if os.getenv("PRS_BROWSER_STAGING_VENUE_EDITS_ENABLED") != "1":
             raise HTTPException(503, "Venue editing is disabled in this environment.")
         changes = {key: text.strip() or None for key, text in venue.model_dump(exclude={"updated_at"}).items()}

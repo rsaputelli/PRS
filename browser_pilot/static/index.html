@@ -34,6 +34,17 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <details id="roster-tools" hidden>
+        <summary>Musicians and sound techs</summary>
+        <label>Directory<select id="roster-group">
+          <option value="musicians">Musicians</option>
+          <option value="sound_techs">Sound techs</option>
+        </select></label>
+        <button type="button" id="load-roster">Load directory</button>
+        <ul id="roster-list"></ul>
+        <button type="button" id="more-roster" hidden>Load more</button>
+        <p id="roster-status" role="status"></p>
+      </details>
       <details id="venue-tools" hidden>
         <summary>Manage venues</summary>
         <button type="button" id="load-venues">Load venues</button>
