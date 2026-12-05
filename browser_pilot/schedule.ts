@@ -869,6 +869,7 @@ downloadContract.addEventListener('click', async () => {
 type EditableGig = { id: string; version: string } & Record<string, string | null>;
 const gigEditor = document.querySelector<HTMLFormElement>('#gig-editor')!;
 const gigEditStatus = document.querySelector<HTMLParagraphElement>('#gig-edit-status')!;
+const deleteGig = document.querySelector<HTMLButtonElement>('#delete-staging-gig')!;
 const saveGigEdit = gigEditor.querySelector<HTMLButtonElement>('button[type=submit]')!;
 let gigEditRequest: AbortController | undefined;
 let editingGig: EditableGig | undefined;
@@ -878,6 +879,7 @@ function resetGigEditor() {
   editingGig = undefined;
   gigEditor.reset();
   gigEditor.hidden = true;
+  deleteGig.disabled = true;
   gigEditStatus.textContent = '';
 }
 
@@ -897,7 +899,7 @@ async function openGigEditor(id: string) {
       if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = result[name] ?? '';
     }
     editingGig = result;
-    saveGigEdit.disabled = false;
+    saveGigEdit.disabled = deleteGig.disabled = false;
     gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
     gigEditor.querySelector('input')?.focus();
   } catch (error) {
@@ -908,11 +910,11 @@ async function openGigEditor(id: string) {
 document.querySelector('#cancel-gig-edit')?.addEventListener('click', resetGigEditor);
 gigEditor.addEventListener('submit', async event => {
   event.preventDefault();
-  if (!editingGig) return;
+  if (!editingGig || saveGigEdit.disabled) return;
   const request = new AbortController();
   gigEditRequest = request;
   const body = { ...Object.fromEntries(new FormData(gigEditor)), version: editingGig.version };
-  saveGigEdit.disabled = true;
+  saveGigEdit.disabled = deleteGig.disabled = true;
   gigEditStatus.textContent = 'Saving staging changes…';
   try {
     const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}`, {
@@ -930,7 +932,7 @@ gigEditor.addEventListener('submit', async event => {
   } catch (error) {
     if (!request.signal.aborted) {
       gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to save changes.';
-      saveGigEdit.disabled = false;
+      saveGigEdit.disabled = deleteGig.disabled = false;
     }
   }
 });
@@ -1015,6 +1017,35 @@ rosterEditor.addEventListener('submit', async event => {
     if (!request.signal.aborted) {
       rosterStatus.textContent = error instanceof Error ? error.message : 'Unable to save roster entry.';
       rosterSave.disabled = false;
+    }
+  }
+});
+
+deleteGig.addEventListener('click', async () => {
+  const gig = editingGig;
+  if (!gig || deleteGig.disabled) return;
+  if (!window.confirm('Permanently delete this gig and its related staging records?')) return;
+  const request = new AbortController();
+  gigEditRequest = request;
+  saveGigEdit.disabled = deleteGig.disabled = true;
+  gigEditStatus.textContent = 'Deleting pilot gig…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(gig.id)}/delete`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: gig.version }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse<{ deleted: boolean }>(response);
+    if (!request.signal.aborted) await loadSchedule();
+  } catch (error) {
+    if (!request.signal.aborted) {
+      gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to delete gig.';
+      saveGigEdit.disabled = deleteGig.disabled = false;
     }
   }
 });

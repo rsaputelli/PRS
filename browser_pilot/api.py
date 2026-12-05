@@ -471,6 +471,25 @@ def update_gig_editor(gig_id: UUID, changes: GigEdit, authorization: str | None 
     return call_gig_editor(gig_id, authorization, changes)
 
 
+class GigDeletion(BaseModel):
+    version: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@app.post("/api/v1/gig-editor/{gig_id}/delete")
+def delete_staging_gig(gig_id: UUID, deletion: GigDeletion,
+                       authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_GIG_DELETION_ENABLED") != "1":
+            raise HTTPException(503, "Gig deletion is disabled in this environment.")
+        deleted = upstream(client, "POST", "/rest/v1/rpc/prs_browser_delete_staging_gig",
+                           headers={"Authorization": authorization},
+                           json={"p_gig_id": str(gig_id), "p_version": deletion.version})
+    if deleted is not True:
+        raise HTTPException(409, "Only unchanged gigs created in this pilot can be deleted here.")
+    return {"deleted": True}
+
+
 def call_gig_editor(gig_id, authorization, changes=None):
     with supabase() as client:
         authorize_directory_access(client, authorization)
