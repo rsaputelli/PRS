@@ -34,6 +34,14 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <details id="contract-tools" hidden>
+        <summary>Private-event contract drafts</summary>
+        <button type="button" id="load-contracts">Load private gigs</button>
+        <label>Private gig<select id="contract-gig" disabled><option value="">Select a gig</option></select></label>
+        <button type="button" id="more-contracts" hidden>Load more gigs</button>
+        <button type="button" id="download-contract" disabled>Download unsigned Word draft</button>
+        <p id="contract-status" role="status"></p>
+      </details>
       <details id="closeout-tools" hidden>
         <summary>Gig closeout summary</summary>
         <label>Status<select id="closeout-status">

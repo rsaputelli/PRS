@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
@@ -413,6 +413,28 @@ def schedule(view: Literal["all", "player", "sound", "staffing"] = "player",
                       "calendar": calendar_times(gig),
                       "staffing_gaps": gig.get("staffing_gaps", [])}
                      for gig in ordered]}
+
+
+@app.get("/api/v1/contracts")
+def list_contract_gigs(offset: int = 0, authorization: str | None = Header(default=None)):
+    if offset < 0:
+        raise HTTPException(422, "Invalid starting row.")
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        gigs = rows(client, "gigs_private", authorization, select="gig_id,gigs(title,event_date)",
+                    order="gig_id.asc", limit=51, offset=offset)
+    return {"gigs": gigs[:50], "next_offset": offset + 50 if len(gigs) > 50 else None}
+
+
+@app.get("/api/v1/contracts/{gig_id}/draft")
+def download_contract_draft(gig_id: UUID, authorization: str | None = Header(default=None)):
+    from browser_pilot.contract_drafts import render_draft
+
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        content = render_draft(str(gig_id), lambda table, **params: rows(client, table, authorization, **params))
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": 'attachment; filename="PRS-Contract-Draft.docx"'})
 
 
 class VenueConfirmationRequest(BaseModel):

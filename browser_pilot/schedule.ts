@@ -132,6 +132,7 @@ function clearBooking() {
   resetVenueTools();
   resetRoster();
   resetCloseout();
+  resetContracts();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -173,6 +174,7 @@ async function loadSchedule() {
     venueTools.hidden = legacyTools.hidden;
     rosterTools.hidden = legacyTools.hidden;
     closeoutTools.hidden = legacyTools.hidden;
+    contractTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -727,5 +729,85 @@ receiptForm.addEventListener('submit', async event => {
   } finally {
     for (const field of fields) field.disabled = false;
     if (!request.signal.aborted) closeoutAction.disabled = receiptButton.disabled = false;
+  }
+});
+
+const contractTools = document.querySelector<HTMLDetailsElement>('#contract-tools')!;
+const contractGig = document.querySelector<HTMLSelectElement>('#contract-gig')!;
+const contractStatus = document.querySelector<HTMLParagraphElement>('#contract-status')!;
+const loadContracts = document.querySelector<HTMLButtonElement>('#load-contracts')!;
+const moreContracts = document.querySelector<HTMLButtonElement>('#more-contracts')!;
+const downloadContract = document.querySelector<HTMLButtonElement>('#download-contract')!;
+let contractsRequest: AbortController | undefined;
+let contractOffset: number | null = null;
+
+function resetContracts() {
+  contractsRequest?.abort();
+  contractTools.hidden = true;
+  contractTools.open = false;
+  contractGig.replaceChildren(new Option('Select a gig', ''));
+  contractGig.disabled = downloadContract.disabled = true;
+  loadContracts.disabled = moreContracts.disabled = false;
+  moreContracts.hidden = true;
+  contractStatus.textContent = '';
+  contractOffset = null;
+}
+
+async function listContractGigs(offset: number) {
+  contractsRequest?.abort();
+  const request = new AbortController();
+  contractsRequest = request;
+  loadContracts.disabled = moreContracts.disabled = downloadContract.disabled = true;
+  contractStatus.textContent = 'Loading private gigs…';
+  try {
+    const result = await readResponse<{
+      gigs: { gig_id: string; gigs: { title: string | null; event_date: string } | null }[];
+      next_offset: number | null;
+    }>(await fetchCloseout(`/api/v1/contracts?offset=${offset}`, request));
+    if (request.signal.aborted) return;
+    if (!offset) contractGig.replaceChildren(new Option('Select a gig', ''));
+    for (const row of result.gigs) {
+      if (row.gigs) contractGig.add(new Option(`${row.gigs.event_date} · ${row.gigs.title || 'Untitled gig'}`, row.gig_id));
+    }
+    contractGig.disabled = contractGig.options.length === 1;
+    contractOffset = result.next_offset;
+    moreContracts.hidden = contractOffset === null;
+    contractStatus.textContent = contractGig.disabled ? 'No private gigs found.' : '';
+  } catch (error) {
+    if (!request.signal.aborted) contractStatus.textContent = error instanceof Error ? error.message : 'Unable to load private gigs.';
+  } finally {
+    if (!request.signal.aborted) {
+      loadContracts.disabled = moreContracts.disabled = false;
+      downloadContract.disabled = !contractGig.value;
+    }
+  }
+}
+
+loadContracts.addEventListener('click', () => listContractGigs(0));
+moreContracts.addEventListener('click', () => { if (contractOffset !== null) void listContractGigs(contractOffset); });
+contractGig.addEventListener('change', () => { downloadContract.disabled = !contractGig.value || loadContracts.disabled; });
+downloadContract.addEventListener('click', async () => {
+  if (!contractGig.value) return;
+  const request = new AbortController();
+  contractsRequest = request;
+  contractGig.disabled = downloadContract.disabled = loadContracts.disabled = moreContracts.disabled = true;
+  contractStatus.textContent = 'Generating unsigned draft…';
+  try {
+    const response = await fetchCloseout(`/api/v1/contracts/${encodeURIComponent(contractGig.value)}/draft`, request);
+    if (request.signal.aborted) return;
+    if (!response.ok) await readResponse(response);
+    const draft = await response.blob();
+    if (request.signal.aborted) return;
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(draft);
+    link.href = url;
+    link.download = 'PRS-Contract-Draft.docx';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    contractStatus.textContent = 'Unsigned draft downloaded.';
+  } catch (error) {
+    if (!request.signal.aborted) contractStatus.textContent = error instanceof Error ? error.message : 'Unable to generate draft.';
+  } finally {
+    if (!request.signal.aborted) contractGig.disabled = downloadContract.disabled = loadContracts.disabled = moreContracts.disabled = false;
   }
 });
