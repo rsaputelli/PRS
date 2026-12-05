@@ -644,6 +644,36 @@ def update_gig_staffing(gig_id: UUID, edit: StaffingEdit, authorization: str | N
     return {"saved": True}
 
 
+@app.get("/api/v1/gig-editor/{gig_id}/notifications")
+def get_notification_previews(gig_id: UUID, authorization: str | None = Header(default=None)):
+    from browser_pilot.notification_preview import preview_notifications
+
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        gig_filter = f"eq.{gig_id}"
+        gigs = rows(client, "gigs", authorization, select=f"{GIG_FIELDS},agent_id,sound_tech_id,sound_provided,notes",
+                    id=gig_filter)
+        if not gigs:
+            raise HTTPException(404, "Gig not found.")
+        gig = gigs[0]
+        contacts = {}
+        for table, key, fields in (
+            ("venues", "venue_id", "name,address_line1,address_line2,city,state,postal_code"),
+            ("agents", "agent_id", "display_name,email"),
+            ("sound_techs", "sound_tech_id", "display_name,email"),
+        ):
+            identifier = gig.get(key)
+            if identifier:
+                records = rows(client, table, authorization, select=fields, id=f"eq.{identifier}", limit=1)
+                if records:
+                    contacts[table] = records[0]
+        players = rows(client, "gig_musicians", authorization,
+                       select="role,musicians:musician_id(id,display_name,stage_name,email)",
+                       gig_id=gig_filter, order="role.asc")
+    return {"messages": preview_notifications(gig, contacts.get("venues", {}), players,
+                                             contacts.get("agents"), contacts.get("sound_techs"))}
+
+
 @app.post("/api/v1/gig-editor/{gig_id}/calendar")
 def sync_gig_calendar(gig_id: UUID, authorization: str | None = Header(default=None)):
     calendar_id = os.getenv("PRS_BROWSER_STAGING_CALENDAR_ID", "").strip()

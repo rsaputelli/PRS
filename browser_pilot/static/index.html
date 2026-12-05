@@ -53,6 +53,16 @@
         <button type="button" id="sync-staging-calendar" disabled>Sync saved gig to staging calendar</button>
         <p id="gig-edit-status" role="status"></p>
       </form>
+      <details id="notification-previews" hidden>
+        <summary>Booking notification previews</summary>
+        <button type="button" id="load-notification-previews">Preview messages for saved gig</button>
+        <label>Recipient<select id="notification-recipient" disabled></select></label>
+        <article id="notification-message" hidden>
+          <h2 id="notification-subject"></h2>
+          <pre id="notification-body"></pre>
+        </article>
+        <p id="notification-result" role="status"></p>
+      </details>
       <details id="deposit-editor" hidden>
         <summary>Deposit schedule</summary>
         <button type="button" id="load-deposits">Load deposits</button>

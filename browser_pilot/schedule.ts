@@ -885,6 +885,7 @@ function resetGigEditor() {
   resetStaffingEditor();
   resetPrivateEvent();
   resetDepositEditor();
+  resetNotifications();
   gigEditRequest?.abort();
   editingGig = undefined;
   gigEditor.reset();
@@ -917,6 +918,7 @@ async function openGigEditor(id: string) {
     staffingEditor.hidden = false;
     privateEventEditor.hidden = result.is_private !== true;
     depositEditor.hidden = false;
+    notificationPreviews.hidden = false;
     saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = false;
     gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
     gigEditor.querySelector('input')?.focus();
@@ -1457,5 +1459,69 @@ calendarSync.addEventListener('click', async () => {
     if (!request.signal.aborted) gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to sync the calendar.';
   } finally {
     if (!request.signal.aborted) saveGigEdit.disabled = deleteGig.disabled = calendarSync.disabled = false;
+  }
+});
+
+type NotificationPreview = { kind: string; name: string; email: string | null; subject: string; body: string };
+const notificationPreviews = document.querySelector<HTMLDetailsElement>('#notification-previews')!;
+const notificationLoad = document.querySelector<HTMLButtonElement>('#load-notification-previews')!;
+const notificationRecipient = document.querySelector<HTMLSelectElement>('#notification-recipient')!;
+const notificationMessage = document.querySelector<HTMLElement>('#notification-message')!;
+const notificationSubject = document.querySelector<HTMLHeadingElement>('#notification-subject')!;
+const notificationBody = document.querySelector<HTMLPreElement>('#notification-body')!;
+const notificationResult = document.querySelector<HTMLParagraphElement>('#notification-result')!;
+let notificationRequest: AbortController | undefined;
+let notificationMessages: NotificationPreview[] = [];
+
+function clearNotificationMessages() {
+  notificationMessages = [];
+  notificationRecipient.replaceChildren();
+  notificationRecipient.disabled = true;
+  notificationMessage.hidden = true;
+  notificationSubject.textContent = notificationBody.textContent = '';
+}
+
+function resetNotifications() {
+  notificationRequest?.abort();
+  clearNotificationMessages();
+  notificationPreviews.hidden = true;
+  notificationPreviews.open = false;
+  notificationLoad.disabled = false;
+  notificationResult.textContent = '';
+}
+
+function showNotification() {
+  const preview = notificationMessages[notificationRecipient.selectedIndex];
+  notificationMessage.hidden = !preview;
+  if (!preview) return;
+  notificationSubject.textContent = preview.subject;
+  notificationBody.textContent = preview.body;
+  notificationResult.textContent = preview.email ? `Preview for ${preview.email}.` : 'No valid email address on file.';
+}
+
+notificationRecipient.addEventListener('change', showNotification);
+notificationLoad.addEventListener('click', async () => {
+  if (!editingGig) return;
+  notificationRequest?.abort();
+  clearNotificationMessages();
+  const request = new AbortController();
+  notificationRequest = request;
+  notificationLoad.disabled = true;
+  notificationResult.textContent = 'Loading notification previews…';
+  try {
+    const result = await readResponse<{ messages: NotificationPreview[] }>(
+      await fetchCloseout(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}/notifications`, request));
+    if (request.signal.aborted) return;
+    notificationMessages = result.messages;
+    for (const [index, item] of notificationMessages.entries()) {
+      notificationRecipient.add(new Option(`${item.kind} · ${item.name}`, String(index)));
+    }
+    notificationRecipient.disabled = !notificationMessages.length;
+    if (notificationMessages.length) showNotification();
+    else notificationResult.textContent = 'No recipients are assigned to this gig.';
+  } catch (error) {
+    if (!request.signal.aborted) notificationResult.textContent = error instanceof Error ? error.message : 'Unable to load previews.';
+  } finally {
+    if (!request.signal.aborted) notificationLoad.disabled = false;
   }
 });

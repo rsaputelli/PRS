@@ -17,3 +17,5 @@ li p { margin: .3rem 0; }
 li time, li .details { color: #474c52; }
 .calendar { background: white; color: #292e34; margin-top: .6rem; }
 .calendar:hover { background: #f6f5f2; }
+
+#notification-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
