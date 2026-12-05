@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Philly Rock &amp; Soul | Gig schedule</title>
+  <link rel="stylesheet" href="/schedule.css">
+  <script type="module" src="/schedule.js"></script>
+</head>
+<body>
+  <main>
+    <header><p>Philly Rock &amp; Soul</p><h1>Gig schedule</h1></header>
+    <form id="login">
+      <label>Email<input type="email" name="email" autocomplete="username" required></label>
+      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
+    </form>
+    <section id="schedule" aria-label="Upcoming gigs" hidden>
+      <div class="filters">
+        <label>Schedule<select id="view">
+          <option value="player">Player</option><option value="sound">Sound tech</option>
+          <option value="all">All gigs (admin)</option>
+        </select></label>
+        <label>Search title or venue<input id="search" type="search"></label>
+        <label>Status<select id="status">
+          <option value="">All statuses</option><option>Pending</option>
+          <option>Hold</option><option>Confirmed</option>
+        </select></label>
+        <button id="logout" type="button">Sign out</button>
+      </div>
+      <ul id="gigs"></ul>
+    </section>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

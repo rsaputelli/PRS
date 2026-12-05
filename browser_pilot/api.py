@@ -1,0 +1,112 @@
+"""Read-only browser adapter for the PRS schedule."""
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+app = FastAPI(title="PRS Schedule", docs_url=None, redoc_url=None, openapi_url=None)
+GIG_FIELDS = "id,title,event_date,start_time,end_time,venue_id,contract_status"
+
+
+class Credentials(BaseModel):
+    email: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+@app.middleware("http")
+async def prevent_api_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError):
+    return JSONResponse({"detail": "Check the information provided and try again."}, status_code=422)
+
+
+def supabase():
+    url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    key = os.getenv("SUPABASE_ANON_KEY", "")
+    if not url.startswith("https://") or not key:
+        raise HTTPException(503, "Schedule service is awaiting configuration.")
+    return httpx.Client(base_url=url, headers={"apikey": key}, timeout=10)
+
+
+def upstream(client, method, path, **kwargs):
+    try:
+        result = client.request(method, path, **kwargs)
+        if result.status_code in (400, 401, 403) and path.startswith("/auth/"):
+            raise HTTPException(401, "Sign-in failed or your session expired.")
+        result.raise_for_status()
+        return result.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "The booking service could not complete the request.") from exc
+
+
+def rows(client, table, token, **params):
+    return upstream(client, "GET", f"/rest/v1/{table}",
+                    headers={"Authorization": token}, params=params)
+
+
+@app.post("/api/v1/session")
+def sign_in(credentials: Credentials):
+    with supabase() as client:
+        result = upstream(client, "POST", "/auth/v1/token", params={"grant_type": "password"},
+                          json=credentials.model_dump())
+    return {"access_token": result["access_token"]}
+
+
+@app.get("/api/v1/schedule")
+def schedule(view: Literal["all", "player", "sound"] = "player",
+             authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Sign in to view your schedule.")
+    today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    with supabase() as client:
+        user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
+        actor = f"eq.{user['id']}"
+        if view == "all":
+            profiles = rows(client, "profiles", authorization, select="role", id=actor)
+            if not any(profile["role"] == "admin" for profile in profiles):
+                raise HTTPException(403, "All gigs is available to administrators only.")
+            gigs = rows(client, "gigs", authorization, select=GIG_FIELDS, event_date=f"gte.{today}")
+        else:
+            table = "musicians" if view == "player" else "sound_techs"
+            assignments = rows(client, table, authorization, select="id", user_id=actor)
+            if not assignments:
+                raise HTTPException(403, "This account is not linked to the selected schedule.")
+            ids = "in.(" + ",".join(str(item["id"]) for item in assignments) + ")"
+            if view == "player":
+                links = rows(client, "gig_musicians", authorization,
+                             select=f"gigs!inner({GIG_FIELDS})", musician_id=ids,
+                             **{"gigs.event_date": f"gte.{today}"})
+                gigs = [item["gigs"] for item in links]
+            else:
+                gigs = rows(client, "gigs", authorization, select=GIG_FIELDS,
+                            event_date=f"gte.{today}", sound_tech_id=ids)
+        venue_ids = sorted({str(gig["venue_id"]) for gig in gigs if gig.get("venue_id")})
+        venues = {}
+        if venue_ids:
+            venue_filter = "in.(" + ",".join(venue_ids) + ")"
+            venues = {str(row["id"]): row["name"] for row in rows(
+                client, "venues", authorization, select="id,name", id=venue_filter)}
+
+    unique = {gig["id"]: gig for gig in gigs}
+    ordered = sorted(unique.values(), key=lambda gig: (gig["event_date"], gig.get("start_time") or "", str(gig["id"])))
+    return {"gigs": [{"id": str(gig["id"]), "title": gig["title"], "date": gig["event_date"],
+                      "start": gig["start_time"], "end": gig["end_time"],
+                      "status": gig["contract_status"], "venue": venues.get(str(gig["venue_id"]))}
+                     for gig in ordered]}
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
