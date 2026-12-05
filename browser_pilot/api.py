@@ -12,7 +12,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 app = FastAPI(title="PRS Schedule", docs_url=None, redoc_url=None, openapi_url=None)
 BAND_TIME_ZONE = ZoneInfo("America/New_York")
@@ -413,6 +413,23 @@ def schedule(view: Literal["all", "player", "sound", "staffing"] = "player",
                       "calendar": calendar_times(gig),
                       "staffing_gaps": gig.get("staffing_gaps", [])}
                      for gig in ordered]}
+
+
+class VenueConfirmationRequest(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
+    confirm: StrictBool = False
+
+
+@app.post("/api/v1/venue-confirmation")
+def venue_confirmation(request: VenueConfirmationRequest):
+    if os.getenv("PRS_BROWSER_STAGING_VENUE_CONFIRMATION_ENABLED") != "1":
+        raise HTTPException(503, "Venue confirmation is disabled in this environment.")
+    with supabase() as client:
+        booking = upstream(client, "POST", "/rest/v1/rpc/prs_browser_venue_confirmation",
+                           json={"p_token": request.token, "p_confirm": request.confirm})
+    if booking is None:
+        raise HTTPException(404, "This venue confirmation link is unavailable.")
+    return booking
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
