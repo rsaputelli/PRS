@@ -21,6 +21,12 @@ const signIn = login.querySelector<HTMLButtonElement>('button')!;
 const bookingPanel = document.querySelector<HTMLDetailsElement>('#booking-panel')!;
 const booking = document.querySelector<HTMLFormElement>('#booking')!;
 const bookingResult = document.querySelector<HTMLParagraphElement>('#booking-result')!;
+const saveDraft = document.querySelector<HTMLButtonElement>('#save-draft')!;
+const draftList = document.querySelector<HTMLUListElement>('#drafts')!;
+const loadDrafts = document.querySelector<HTMLButtonElement>('#load-drafts')!;
+type Draft = { id: string; booking: Record<string, string | boolean> };
+let currentDraft: Draft | undefined;
+let draftListRequest: AbortController | undefined;
 let bookingRequest: AbortController | undefined;
 let token = '';
 let gigs: Gig[] = [];
@@ -116,6 +122,12 @@ function render() {
 
 function clearBooking() {
   bookingRequest?.abort();
+  draftListRequest?.abort();
+  draftList.replaceChildren();
+  loadDrafts.disabled = false;
+  saveDraft.hidden = true;
+  saveDraft.disabled = false;
+  currentDraft = undefined;
   bookingPanel.hidden = true;
   bookingPanel.open = false;
   bookingResult.textContent = '';
@@ -183,6 +195,9 @@ document.querySelector('#logout')?.addEventListener('click', signOut);
 
 booking.addEventListener('input', () => {
   bookingRequest?.abort();
+  currentDraft = undefined;
+  saveDraft.hidden = true;
+  saveDraft.disabled = false;
   bookingResult.textContent = '';
 });
 
@@ -192,8 +207,14 @@ booking.addEventListener('submit', async event => {
   const request = new AbortController();
   bookingRequest = request;
   const values = new FormData(booking);
-  const body = { ...Object.fromEntries(values), is_private: values.has('is_private'),
-    notify_players: values.has('notify_players') };
+  const body = {
+    title: String(values.get('title') ?? ''), event_date: String(values.get('event_date') ?? ''),
+    start_time: String(values.get('start_time') ?? ''), end_time: String(values.get('end_time') ?? ''),
+    contract_status: String(values.get('contract_status') ?? ''), is_private: values.has('is_private'),
+    notify_players: values.has('notify_players'),
+  };
+  saveDraft.hidden = true;
+  saveDraft.disabled = false;
   bookingResult.textContent = 'Checking booking…';
   try {
     const response = await fetch('/api/v1/bookings/preview', {
@@ -211,6 +232,8 @@ booking.addEventListener('submit', async event => {
       is_private: boolean; notify_players: boolean; ends_next_day: boolean;
     }>(response);
     if (request.signal.aborted) return;
+    currentDraft = { id: currentDraft?.id ?? crypto.randomUUID(), booking: body };
+    saveDraft.hidden = false;
     bookingResult.textContent = [
       result.title, result.date, `${formatTime(result.start_time)} – ${formatTime(result.end_time)}${result.ends_next_day ? ' next day' : ''}`,
       result.contract_status, result.is_private ? 'Private event' : 'Public event',
@@ -220,5 +243,72 @@ booking.addEventListener('submit', async event => {
     if (!request.signal.aborted) {
       bookingResult.textContent = error instanceof Error ? error.message : 'Unable to preview booking.';
     }
+  }
+});
+
+saveDraft.addEventListener('click', async () => {
+  if (!currentDraft) return;
+  bookingRequest?.abort();
+  const request = new AbortController();
+  bookingRequest = request;
+  saveDraft.disabled = true;
+  bookingResult.textContent = 'Saving draft…';
+  try {
+    const response = await fetch('/api/v1/bookings/drafts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(currentDraft), signal: request.signal,
+    });
+    await readResponse<Draft>(response);
+    if (request.signal.aborted) return;
+    bookingResult.textContent = 'Draft saved. You can reopen it from saved drafts.';
+    saveDraft.hidden = true;
+  } catch (error) {
+    if (!request.signal.aborted) {
+      bookingResult.textContent = error instanceof Error ? error.message : 'Unable to save the draft.';
+    }
+  } finally {
+    if (!request.signal.aborted) saveDraft.disabled = false;
+  }
+});
+
+loadDrafts.addEventListener('click', async () => {
+  const request = new AbortController();
+  draftListRequest = request;
+  loadDrafts.disabled = true;
+  try {
+    const result = await readResponse<{ drafts: Draft[] }>(await fetch('/api/v1/bookings/drafts', {
+      headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+    }));
+    if (request.signal.aborted) return;
+    draftList.replaceChildren();
+    for (const draft of result.drafts) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `${draft.booking.title || 'Untitled gig'} · ${draft.booking.event_date}`;
+      button.addEventListener('click', () => {
+        bookingRequest?.abort();
+        for (const [name, value] of Object.entries(draft.booking)) {
+          const field = booking.elements.namedItem(name);
+          if (field instanceof HTMLInputElement && field.type === 'checkbox') field.checked = value === true;
+          else if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = String(value);
+        }
+        // A reopened draft becomes a new submission only after the user edits it.
+        currentDraft = draft;
+        saveDraft.hidden = true;
+        saveDraft.disabled = false;
+        bookingResult.textContent = 'Draft reopened. Preview it to review the booking.';
+        booking.querySelector('input')?.focus();
+      });
+      item.append(button);
+      draftList.append(item);
+    }
+    if (!result.drafts.length) bookingResult.textContent = 'No saved drafts.';
+  } catch (error) {
+    if (!request.signal.aborted) {
+      bookingResult.textContent = error instanceof Error ? error.message : 'Unable to load drafts.';
+    }
+  } finally {
+    if (!request.signal.aborted) loadDrafts.disabled = false;
   }
 });

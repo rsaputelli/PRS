@@ -3,6 +3,7 @@ import os
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -25,6 +26,11 @@ class BookingInput(BaseModel):
     contract_status: Literal["Pending", "Hold", "Confirmed"] = "Hold"
     is_private: bool = False
     notify_players: bool = False
+
+
+class DraftInput(BaseModel):
+    id: UUID
+    booking: BookingInput
 
 
 class Credentials(BaseModel):
@@ -99,6 +105,13 @@ def require_admin(client, authorization, actor):
         raise HTTPException(403, "This action is available to administrators only.")
 
 
+def validate_booking(booking: BookingInput):
+    if any(value.tzinfo is not None for value in (booking.start_time, booking.end_time)):
+        raise HTTPException(422, "Enter local Eastern start and end times.")
+    if calendar_times(booking.model_dump(mode="json")) is None:
+        raise HTTPException(422, "Start and end times must be different.")
+
+
 @app.post("/api/v1/bookings/preview")
 def preview_booking(booking: BookingInput, authorization: str | None = Header(default=None)):
     if not authorization or not authorization.startswith("Bearer "):
@@ -107,11 +120,7 @@ def preview_booking(booking: BookingInput, authorization: str | None = Header(de
         user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
         require_admin(client, authorization, f"eq.{user['id']}")
 
-    if any(value.tzinfo is not None for value in (booking.start_time, booking.end_time)):
-        raise HTTPException(422, "Enter local Eastern start and end times.")
-    calendar = calendar_times(booking.model_dump(mode="json"))
-    if calendar is None:
-        raise HTTPException(422, "Start and end times must be different.")
+    validate_booking(booking)
     return {
         "title": booking.title.strip() or "Untitled gig",
         "date": booking.event_date,
@@ -122,6 +131,42 @@ def preview_booking(booking: BookingInput, authorization: str | None = Header(de
         "notify_players": booking.notify_players,
         "ends_next_day": booking.end_time < booking.start_time,
     }
+
+
+def authorize_draft_access(client, authorization):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Sign in to access booking drafts.")
+    user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
+    require_admin(client, authorization, f"eq.{user['id']}")
+    if os.getenv("PRS_BROWSER_DRAFTS_ENABLED") != "1":
+        raise HTTPException(503, "Booking drafts are disabled in this environment.")
+    return user["id"]
+
+
+@app.get("/api/v1/bookings/drafts")
+def list_booking_drafts(authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        actor = authorize_draft_access(client, authorization)
+        drafts = rows(client, "prs_browser_booking_drafts", authorization, select="id,booking,created_at",
+                      owner_id=f"eq.{actor}", order="created_at.desc,id", limit=50)
+    return {"drafts": drafts}
+
+
+@app.post("/api/v1/bookings/drafts")
+def save_booking_draft(draft: DraftInput, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        actor = authorize_draft_access(client, authorization)
+        validate_booking(draft.booking)
+        booking = draft.booking.model_dump(mode="json")
+        identifier = str(draft.id)
+        upstream(client, "POST", "/rest/v1/prs_browser_booking_drafts", params={"on_conflict": "id"},
+                 headers={"Authorization": authorization, "Prefer": "resolution=ignore-duplicates,return=representation"},
+                 json={"id": identifier, "owner_id": actor, "booking": booking})
+        saved = rows(client, "prs_browser_booking_drafts", authorization, select="id,booking,created_at",
+                     owner_id=f"eq.{actor}", id=f"eq.{identifier}")
+        if not saved or saved[0]["booking"] != booking:
+            raise HTTPException(409, "The draft ID belongs to a different submission.")
+    return saved[0]
 
 
 @app.get("/api/v1/schedule")
