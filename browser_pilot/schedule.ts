@@ -131,6 +131,7 @@ function render() {
 function clearBooking() {
   resetVenueTools();
   resetRoster();
+  resetCloseout();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -171,6 +172,7 @@ async function loadSchedule() {
     legacyTools.hidden = view.value !== 'all' && view.value !== 'staffing';
     venueTools.hidden = legacyTools.hidden;
     rosterTools.hidden = legacyTools.hidden;
+    closeoutTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -535,3 +537,92 @@ async function fetchRoster(offset: number) {
 rosterGroup.addEventListener('change', clearRosterResults);
 loadRoster.addEventListener('click', () => fetchRoster(0));
 moreRoster.addEventListener('click', () => { if (rosterOffset !== null) void fetchRoster(rosterOffset); });
+
+const closeoutTools = document.querySelector<HTMLDetailsElement>('#closeout-tools')!;
+const closeoutStatus = document.querySelector<HTMLSelectElement>('#closeout-status')!;
+const closeoutGig = document.querySelector<HTMLSelectElement>('#closeout-gig')!;
+const closeoutSummary = document.querySelector<HTMLParagraphElement>('#closeout-summary')!;
+const loadCloseout = document.querySelector<HTMLButtonElement>('#load-closeout')!;
+const moreCloseout = document.querySelector<HTMLButtonElement>('#more-closeout')!;
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+let closeoutPage: AbortController | undefined;
+let closeoutDetail: AbortController | undefined;
+let closeoutOffset: number | null = null;
+
+function clearCloseout() {
+  closeoutPage?.abort();
+  closeoutDetail?.abort();
+  closeoutGig.replaceChildren(new Option('Select a gig', ''));
+  closeoutGig.disabled = true;
+  closeoutSummary.textContent = '';
+  moreCloseout.hidden = true;
+  moreCloseout.disabled = loadCloseout.disabled = false;
+  closeoutOffset = null;
+}
+
+function resetCloseout() {
+  clearCloseout();
+  closeoutTools.hidden = true;
+  closeoutTools.open = false;
+  closeoutStatus.selectedIndex = 0;
+}
+
+async function fetchCloseout(path: string, request: AbortController) {
+  const response = await fetch(path, {
+    headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+  });
+  if (!request.signal.aborted && response.status === 401) {
+    signOut();
+    message.textContent = 'Your session expired. Sign in again.';
+  }
+  return response;
+}
+
+async function loadCloseoutPage(offset: number) {
+  if (!offset) clearCloseout();
+  closeoutPage?.abort();
+  const request = new AbortController();
+  closeoutPage = request;
+  moreCloseout.disabled = loadCloseout.disabled = true;
+  try {
+    const query = new URLSearchParams({ status: closeoutStatus.value, offset: String(offset) });
+    const result = await readResponse<{
+      gigs: { id: string; title: string | null; event_date: string }[];
+      next_offset: number | null;
+    }>(await fetchCloseout(`/api/v1/closeout?${query}`, request));
+    if (request.signal.aborted) return;
+    for (const gig of result.gigs) {
+      closeoutGig.add(new Option(`${gig.event_date} · ${gig.title || 'Untitled gig'}`, gig.id));
+    }
+    closeoutOffset = result.next_offset;
+    moreCloseout.hidden = closeoutOffset === null;
+    closeoutGig.disabled = closeoutGig.options.length === 1;
+    if (closeoutGig.disabled) closeoutSummary.textContent = 'No gigs found.';
+  } catch (error) {
+    if (!request.signal.aborted) closeoutSummary.textContent = error instanceof Error ? error.message : 'Unable to load gigs.';
+  } finally {
+    if (!request.signal.aborted) moreCloseout.disabled = loadCloseout.disabled = false;
+  }
+}
+
+closeoutStatus.addEventListener('change', clearCloseout);
+loadCloseout.addEventListener('click', () => loadCloseoutPage(0));
+moreCloseout.addEventListener('click', () => { if (closeoutOffset !== null) void loadCloseoutPage(closeoutOffset); });
+closeoutGig.addEventListener('change', async () => {
+  closeoutDetail?.abort();
+  closeoutSummary.textContent = '';
+  if (!closeoutGig.value) return;
+  const request = new AbortController();
+  closeoutDetail = request;
+  closeoutSummary.textContent = 'Loading closeout totals…';
+  try {
+    const result = await readResponse<Record<string, string | null>>(
+      await fetchCloseout(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}`, request));
+    if (request.signal.aborted) return;
+    closeoutSummary.textContent = Object.entries({
+      Expected: result.expected, Received: result.received, 'Gross payments': result.paid, Outstanding: result.outstanding,
+    }).map(([label, value]) => `${label}: ${value === null ? '—' : usd.format(Number(value))}`).join(' · ');
+  } catch (error) {
+    if (!request.signal.aborted) closeoutSummary.textContent = error instanceof Error ? error.message : 'Unable to load totals.';
+  }
+});

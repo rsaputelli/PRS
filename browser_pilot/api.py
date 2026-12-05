@@ -1,6 +1,7 @@
 """Read-only browser adapter for the PRS schedule."""
 import os
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -272,6 +273,47 @@ def update_venue(venue_id: str, venue: VenueUpdate, authorization: str | None = 
     if not updated:
         raise HTTPException(409, "The venue changed or is unavailable. Reload the venue list before editing.")
     return updated[0]
+
+
+@app.get("/api/v1/closeout")
+def list_closeout(status: Literal["open", "draft", "closed"] = "open", offset: int = 0,
+                  authorization: str | None = Header(default=None)):
+    if offset < 0:
+        raise HTTPException(422, "Invalid starting row.")
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        gigs = rows(client, "gigs", authorization, select="id,title,event_date,closeout_status",
+                    closeout_status=f"eq.{status}", order="event_date.desc,id", limit=51, offset=offset)
+    return {"gigs": gigs[:50], "next_offset": offset + 50 if len(gigs) > 50 else None}
+
+
+@app.get("/api/v1/closeout/{gig_id}")
+def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=None)):
+    gig_filter = f"eq.{gig_id}"
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        gigs = rows(client, "gigs", authorization, select="fee", id=gig_filter)
+        if not gigs:
+            raise HTTPException(404, "Gig not found.")
+        totals = {}
+        for table in ("gig_receipts", "gig_payments"):
+            total = Decimal("0")
+            offset = 0
+            while True:
+                entries = rows(client, table, authorization, select="amount", gig_id=gig_filter,
+                               order="id.asc", limit=200, offset=offset)
+                total += sum(Decimal(str(row["amount"] or 0)) for row in entries)
+                if len(entries) < 200:
+                    break
+                offset += len(entries)
+            totals[table] = total
+
+    fee = gigs[0]["fee"]
+    expected = Decimal(str(fee)) if fee is not None else None
+    received = totals["gig_receipts"]
+    paid = totals["gig_payments"]
+    return {"expected": expected, "received": received, "paid": paid,
+            "outstanding": expected - received if expected is not None else None}
 
 
 @app.get("/api/v1/schedule")

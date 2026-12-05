@@ -34,6 +34,16 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <details id="closeout-tools" hidden>
+        <summary>Gig closeout summary</summary>
+        <label>Status<select id="closeout-status">
+          <option value="open">Open</option><option value="draft">Draft</option><option value="closed">Closed</option>
+        </select></label>
+        <button type="button" id="load-closeout">Load gigs</button>
+        <label>Gig<select id="closeout-gig" disabled><option value="">Select a gig</option></select></label>
+        <button type="button" id="more-closeout" hidden>Load more gigs</button>
+        <p id="closeout-summary" role="status"></p>
+      </details>
       <details id="roster-tools" hidden>
         <summary>Musicians and sound techs</summary>
         <label>Directory<select id="roster-group">
