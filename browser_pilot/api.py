@@ -362,6 +362,45 @@ def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=No
             "outstanding": expected - received if expected is not None else None}
 
 
+class GigEdit(BaseModel):
+    title: str = Field(default="", max_length=200)
+    event_date: date
+    start_time: time
+    end_time: time
+    contract_status: Literal["Pending", "Hold", "Confirmed"]
+    version: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@app.get("/api/v1/gig-editor/{gig_id}")
+def get_gig_editor(gig_id: UUID, authorization: str | None = Header(default=None)):
+    return call_gig_editor(gig_id, authorization)
+
+
+@app.patch("/api/v1/gig-editor/{gig_id}")
+def update_gig_editor(gig_id: UUID, changes: GigEdit, authorization: str | None = Header(default=None)):
+    if any(value.tzinfo is not None for value in (changes.start_time, changes.end_time)):
+        raise HTTPException(422, "Enter local Eastern start and end times.")
+    if changes.start_time == changes.end_time:
+        raise HTTPException(422, "Start and end times must be different.")
+    return call_gig_editor(gig_id, authorization, changes)
+
+
+def call_gig_editor(gig_id, authorization, changes=None):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if changes is not None and os.getenv("PRS_BROWSER_STAGING_GIG_EDITS_ENABLED") != "1":
+            raise HTTPException(503, "Gig editing is disabled in this environment.")
+        gig = upstream(client, "POST", "/rest/v1/rpc/prs_browser_edit_gig",
+                       headers={"Authorization": authorization},
+                       json={"p_gig_id": str(gig_id),
+                             "p_changes": changes.model_dump(mode="json") if changes is not None else None})
+    if gig is None:
+        if changes is not None:
+            raise HTTPException(409, "The gig changed or is unavailable. Reopen it before editing.")
+        raise HTTPException(404, "Gig not found.")
+    return gig
+
+
 @app.get("/api/v1/schedule")
 def schedule(view: Literal["all", "player", "sound", "staffing"] = "player",
              period: Literal["upcoming", "past"] = "upcoming",

@@ -34,6 +34,18 @@
         <button id="logout" type="button">Sign out</button>
       </div>
       <ul id="gigs"></ul>
+      <form id="gig-editor" hidden>
+        <label>Title<input name="title" maxlength="200"></label>
+        <label>Date<input name="event_date" type="date" required></label>
+        <label>Start (Eastern)<input name="start_time" type="time" step="1" required></label>
+        <label>End (Eastern)<input name="end_time" type="time" step="1" required></label>
+        <label>Status<select name="contract_status" required>
+          <option value="">Select a status</option><option>Pending</option><option>Hold</option><option>Confirmed</option>
+        </select></label>
+        <button type="submit">Save staging changes</button>
+        <button type="button" id="cancel-gig-edit">Cancel</button>
+        <p id="gig-edit-status" role="status"></p>
+      </form>
       <details id="contract-tools" hidden>
         <summary>Private-event contract drafts</summary>
         <button type="button" id="load-contracts">Load private gigs</button>

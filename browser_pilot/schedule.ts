@@ -122,6 +122,15 @@ function render() {
       calendar.addEventListener('click', () => downloadCalendar(gig));
       card.append(calendar);
     }
+    if (view.value === 'all') {
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'calendar';
+      edit.textContent = 'Edit gig';
+      edit.setAttribute('aria-label', `Edit ${gig.title || 'gig'}`);
+      edit.addEventListener('click', () => openGigEditor(gig.id));
+      card.append(edit);
+    }
     list.append(card);
   }
   message.textContent = visible.length ? `${visible.length} ${period.value === 'past' ? 'past' : 'upcoming'} ${visible.length === 1 ? 'gig' : 'gigs'}`
@@ -129,6 +138,7 @@ function render() {
 }
 
 function clearBooking() {
+  resetGigEditor();
   resetVenueTools();
   resetRoster();
   resetCloseout();
@@ -809,5 +819,74 @@ downloadContract.addEventListener('click', async () => {
     if (!request.signal.aborted) contractStatus.textContent = error instanceof Error ? error.message : 'Unable to generate draft.';
   } finally {
     if (!request.signal.aborted) contractGig.disabled = downloadContract.disabled = loadContracts.disabled = moreContracts.disabled = false;
+  }
+});
+
+type EditableGig = { id: string; version: string } & Record<string, string | null>;
+const gigEditor = document.querySelector<HTMLFormElement>('#gig-editor')!;
+const gigEditStatus = document.querySelector<HTMLParagraphElement>('#gig-edit-status')!;
+const saveGigEdit = gigEditor.querySelector<HTMLButtonElement>('button[type=submit]')!;
+let gigEditRequest: AbortController | undefined;
+let editingGig: EditableGig | undefined;
+
+function resetGigEditor() {
+  gigEditRequest?.abort();
+  editingGig = undefined;
+  gigEditor.reset();
+  gigEditor.hidden = true;
+  gigEditStatus.textContent = '';
+}
+
+async function openGigEditor(id: string) {
+  resetGigEditor();
+  const request = new AbortController();
+  gigEditRequest = request;
+  gigEditor.hidden = false;
+  saveGigEdit.disabled = true;
+  gigEditStatus.textContent = 'Loading gig…';
+  try {
+    const result = await readResponse<EditableGig>(
+      await fetchCloseout(`/api/v1/gig-editor/${encodeURIComponent(id)}`, request));
+    if (request.signal.aborted) return;
+    for (const name of new FormData(gigEditor).keys()) {
+      const field = gigEditor.elements.namedItem(name);
+      if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = result[name] ?? '';
+    }
+    editingGig = result;
+    saveGigEdit.disabled = false;
+    gigEditStatus.textContent = 'Staging changes do not update calendars or send email.';
+    gigEditor.querySelector('input')?.focus();
+  } catch (error) {
+    if (!request.signal.aborted) gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to load gig.';
+  }
+}
+
+document.querySelector('#cancel-gig-edit')?.addEventListener('click', resetGigEditor);
+gigEditor.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!editingGig) return;
+  const request = new AbortController();
+  gigEditRequest = request;
+  const body = { ...Object.fromEntries(new FormData(gigEditor)), version: editingGig.version };
+  saveGigEdit.disabled = true;
+  gigEditStatus.textContent = 'Saving staging changes…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse<EditableGig>(response);
+    if (!request.signal.aborted) await loadSchedule();
+  } catch (error) {
+    if (!request.signal.aborted) {
+      gigEditStatus.textContent = error instanceof Error ? error.message : 'Unable to save changes.';
+      saveGigEdit.disabled = false;
+    }
   }
 });
