@@ -543,6 +543,11 @@ const closeoutStatus = document.querySelector<HTMLSelectElement>('#closeout-stat
 const closeoutGig = document.querySelector<HTMLSelectElement>('#closeout-gig')!;
 const closeoutSummary = document.querySelector<HTMLParagraphElement>('#closeout-summary')!;
 const closeoutAction = document.querySelector<HTMLButtonElement>('#change-closeout-status')!;
+const receiptForm = document.querySelector<HTMLFormElement>('#receipt-form')!;
+const receiptFeedback = document.querySelector<HTMLParagraphElement>('#receipt-feedback')!;
+const receiptButton = receiptForm.querySelector<HTMLButtonElement>('button')!;
+let receiptRequest: AbortController | undefined;
+let receiptKey: string | undefined;
 const closeoutFeedback = document.querySelector<HTMLParagraphElement>('#closeout-feedback')!;
 const loadCloseout = document.querySelector<HTMLButtonElement>('#load-closeout')!;
 const moreCloseout = document.querySelector<HTMLButtonElement>('#more-closeout')!;
@@ -628,6 +633,7 @@ closeoutGig.addEventListener('change', async () => {
     const status = result.status;
     if (status === 'open' || status === 'draft' || status === 'closed') {
       selectedCloseoutStatus = status;
+      receiptForm.hidden = status === 'closed';
       closeoutAction.textContent = status === 'closed' ? 'Reopen staging gig' : 'Close staging gig';
       closeoutAction.hidden = false;
     }
@@ -640,6 +646,12 @@ closeoutGig.addEventListener('change', async () => {
 });
 
 function clearCloseoutAction() {
+  receiptRequest?.abort();
+  receiptKey = undefined;
+  receiptForm.reset();
+  receiptForm.hidden = true;
+  receiptButton.disabled = false;
+  receiptFeedback.textContent = '';
   closeoutWrite?.abort();
   selectedCloseoutStatus = undefined;
   closeoutAction.hidden = true;
@@ -653,7 +665,7 @@ closeoutAction.addEventListener('click', async () => {
   const status = previous === 'closed' ? 'open' : 'closed';
   const request = new AbortController();
   closeoutWrite = request;
-  closeoutAction.disabled = true;
+  closeoutAction.disabled = receiptButton.disabled = true;
   closeoutFeedback.textContent = 'Saving staging status…';
   try {
     const response = await fetch(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}/status`, {
@@ -673,6 +685,47 @@ closeoutAction.addEventListener('click', async () => {
   } catch (error) {
     if (!request.signal.aborted) closeoutFeedback.textContent = error instanceof Error ? error.message : 'Unable to change status.';
   } finally {
-    if (!request.signal.aborted) closeoutAction.disabled = false;
+    if (!request.signal.aborted) closeoutAction.disabled = receiptButton.disabled = false;
+  }
+});
+
+receiptForm.addEventListener('input', () => {
+  if (receiptButton.disabled) return;
+  receiptKey = undefined;
+  receiptFeedback.textContent = '';
+});
+
+receiptForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const gig = closeoutGig.value;
+  if (!gig || receiptButton.disabled) return;
+  const request = new AbortController();
+  receiptRequest = request;
+  receiptKey ??= crypto.randomUUID();
+  const body = { ...Object.fromEntries(new FormData(receiptForm)), request_id: receiptKey };
+  const fields = Array.from(receiptForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select'));
+  for (const field of fields) field.disabled = true;
+  closeoutAction.disabled = receiptButton.disabled = true;
+  receiptFeedback.textContent = 'Saving receipt…';
+  try {
+    const response = await fetch(`/api/v1/closeout/${encodeURIComponent(gig)}/receipts`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse<{ receipt_id: string }>(response);
+    if (request.signal.aborted) return;
+    closeoutGig.dispatchEvent(new Event('change'));
+    receiptFeedback.textContent = 'Receipt recorded.';
+  } catch (error) {
+    if (!request.signal.aborted) receiptFeedback.textContent = error instanceof Error ? error.message : 'Unable to save the receipt.';
+  } finally {
+    for (const field of fields) field.disabled = false;
+    if (!request.signal.aborted) closeoutAction.disabled = receiptButton.disabled = false;
   }
 });

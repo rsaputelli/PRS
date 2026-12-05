@@ -287,6 +287,31 @@ def list_closeout(status: Literal["open", "draft", "closed"] = "open", offset: i
     return {"gigs": gigs[:50], "next_offset": offset + 50 if len(gigs) > 50 else None}
 
 
+class CloseoutReceipt(BaseModel):
+    request_id: UUID
+    received_on: date
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    receipt_type: Literal["deposit", "final", "other"]
+    method: Literal["", "Check", "Zelle", "Cash", "Venmo", "Other"] = ""
+    reference: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/v1/closeout/{gig_id}/receipts")
+def record_closeout_receipt(gig_id: UUID, receipt: CloseoutReceipt,
+                            authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_CLOSEOUT_ENABLED") != "1":
+            raise HTTPException(503, "Closeout edits are disabled in this environment.")
+        saved_id = upstream(client, "POST", "/rest/v1/rpc/prs_browser_add_receipt",
+                            headers={"Authorization": authorization},
+                            json={"p_gig_id": str(gig_id), "p_receipt": receipt.model_dump(mode="json")})
+    if saved_id is None:
+        raise HTTPException(409, "The gig is closed or unavailable, or the request ID has already been used.")
+    return {"receipt_id": saved_id}
+
+
 class CloseoutTransition(BaseModel):
     previous: Literal["open", "draft", "closed"]
     status: Literal["open", "closed"]
