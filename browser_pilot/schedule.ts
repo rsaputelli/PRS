@@ -1728,6 +1728,7 @@ let taxReviewRequest: AbortController | undefined;
 let taxReviewData: { year: string; totals: TaxReviewTotal[] } | undefined;
 
 function clearTaxReview() {
+  resetTrack1099Export();
   taxReviewRequest?.abort();
   taxReviewData = undefined;
   taxReviewResults.replaceChildren();
@@ -1978,3 +1979,56 @@ async function uploadTaxBulk(save: boolean) {
 taxBulkFile.addEventListener('change', clearTaxBulkPreview);
 taxBulkPreview.addEventListener('click', () => uploadTaxBulk(false));
 taxBulkSave.addEventListener('click', () => uploadTaxBulk(true));
+
+const track1099Form = document.querySelector<HTMLFormElement>('#track1099-form')!;
+const track1099Status = document.querySelector<HTMLParagraphElement>('#track1099-status')!;
+const track1099Download = track1099Form.querySelector<HTMLButtonElement>('button')!;
+let track1099Request: AbortController | undefined;
+
+function resetTrack1099Export() {
+  track1099Request?.abort();
+  track1099Form.reset();
+  track1099Download.disabled = false;
+  track1099Status.textContent = '';
+}
+
+track1099Form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (track1099Download.disabled || !taxReviewYear.reportValidity()) return;
+  const fields = new FormData(track1099Form);
+  if (!fields.has('confirm_full_tin')) return;
+  const request = new AbortController();
+  track1099Request = request;
+  const year = taxReviewYear.value;
+  const confirmation = track1099Form.elements.namedItem('confirm_full_tin') as HTMLInputElement;
+  confirmation.checked = false;
+  track1099Download.disabled = true;
+  track1099Status.textContent = 'Building export…';
+  try {
+    const response = await fetch(`/api/v1/tax-review/${encodeURIComponent(year)}/track1099`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minimum: fields.get('minimum') || '0',
+        active_only: fields.has('active_only'), confirm_full_tin: true }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    if (!response.ok) await readResponse(response);
+    const file = await response.blob();
+    if (request.signal.aborted) return;
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(file);
+    link.href = url;
+    link.download = `PRS-Staging-Track1099-${year}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    track1099Status.textContent = 'Staging export downloaded.';
+  } catch (error) {
+    if (!request.signal.aborted) track1099Status.textContent = error instanceof Error ? error.message : 'Unable to generate export.';
+  } finally {
+    if (!request.signal.aborted) track1099Download.disabled = false;
+  }
+});

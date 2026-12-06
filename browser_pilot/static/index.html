@@ -136,6 +136,13 @@
         <button id="tax-review-export" type="button" hidden>Download review CSV</button>
         <ul id="tax-review-results"></ul>
         <p id="tax-review-status" role="status"></p>
+        <form id="track1099-form">
+          <label>Minimum payment total (optional)<input name="minimum" type="number" min="0" step="0.01"></label>
+          <label><span><input name="active_only" type="checkbox" checked> Active payees only</span></label>
+          <label><span><input name="confirm_full_tin" type="checkbox" required> Include full tax IDs in the downloaded staging CSV</span></label>
+          <button type="submit">Download staging Track1099 CSV</button>
+          <p id="track1099-status" role="status"></p>
+        </form>
       </details>
       <details id="contract-tools" hidden>
         <summary>Private-event contract drafts</summary>

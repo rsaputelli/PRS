@@ -622,6 +622,53 @@ def call_tax_bulk(upload, authorization):
             "versions": versions, "proof": preview_signature(key, actor, records, versions)}
 
 
+class TaxFilingExport(BaseModel):
+    confirm_full_tin: Literal[True]
+    minimum: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
+    active_only: StrictBool = True
+
+
+@app.post("/api/v1/tax-review/{year}/track1099")
+def track1099_export(year: int, options: TaxFilingExport, authorization: str | None = Header(default=None)):
+    from browser_pilot.tax_export import track1099_csv
+    from lib.tax_crypto import get_fernet
+
+    if not 2000 <= year <= 2100:
+        raise HTTPException(422, "Choose a year from 2000 to 2100.")
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_TAX_EXPORT_ENABLED") != "1":
+            raise HTTPException(503, "Staging filing exports are disabled in this environment.")
+        service_key = os.getenv("PRS_BROWSER_STAGING_TAX_SERVICE_KEY", "").strip()
+        if not service_key:
+            raise HTTPException(503, "The staging tax service is awaiting configuration.")
+        try:
+            fernet = get_fernet(os.getenv("PRS_BROWSER_STAGING_TAX_ENCRYPTION_KEY", ""))
+        except ValueError as exc:
+            raise HTTPException(503, "The staging tax encryption key is unavailable.") from exc
+        totals = upstream(client, "POST", "/rest/v1/rpc/prs_browser_tax_payment_totals",
+                          headers={"Authorization": authorization}, json={"p_year": year})
+        totals = [row for row in totals if Decimal(row["net_total"]) > 0
+                  and Decimal(row["net_total"]) >= options.minimum]
+        if not totals:
+            raise HTTPException(404, "No payment totals match this export.")
+        payees = []
+        for offset in range(0, len(totals), 200):
+            identifiers = [{field: row[field] for field in ("payee_type", "payee_id")}
+                           for row in totals[offset:offset + 200]]
+            payees.extend(upstream(client, "POST", "/rest/v1/rpc/prs_browser_tax_export_payees",
+                                   headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
+                                   json={"p_payees": identifiers}))
+        try:
+            csv, count = track1099_csv(totals, payees, fernet, options.active_only)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    if not count:
+        raise HTTPException(404, "No matching payees have a tax ID on file.")
+    return Response(csv, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="PRS-Staging-Track1099-{year}.csv"'})
+
+
 @app.get("/api/v1/tax-review/{year}")
 def tax_review(year: int, authorization: str | None = Header(default=None)):
     if not 2000 <= year <= 2100:
