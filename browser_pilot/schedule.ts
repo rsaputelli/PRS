@@ -143,6 +143,7 @@ function clearBooking() {
   resetRoster();
   resetCloseout();
   resetContracts();
+  resetTaxReview();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -185,6 +186,7 @@ async function loadSchedule() {
     rosterTools.hidden = legacyTools.hidden;
     closeoutTools.hidden = legacyTools.hidden;
     contractTools.hidden = legacyTools.hidden;
+    taxReviewTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -1709,3 +1711,74 @@ async function deleteCloseoutRecord(entry: CloseoutEntry, button: HTMLButtonElem
     if (!request.signal.aborted) button.disabled = loadCloseoutRecords.disabled = moreCloseoutRecords.disabled = false;
   }
 }
+
+type TaxReviewTotal = { payee_type: string; payee_name: string; net_total: string };
+const taxReviewTools = document.querySelector<HTMLDetailsElement>('#tax-review-tools')!;
+const taxReviewForm = document.querySelector<HTMLFormElement>('#tax-review-form')!;
+const taxReviewYear = taxReviewForm.querySelector<HTMLInputElement>('[name=year]')!;
+const taxReviewLoad = taxReviewForm.querySelector<HTMLButtonElement>('button')!;
+const taxReviewResults = document.querySelector<HTMLUListElement>('#tax-review-results')!;
+const taxReviewExport = document.querySelector<HTMLButtonElement>('#tax-review-export')!;
+const taxReviewStatus = document.querySelector<HTMLParagraphElement>('#tax-review-status')!;
+let taxReviewRequest: AbortController | undefined;
+let taxReviewData: { year: string; totals: TaxReviewTotal[] } | undefined;
+
+function clearTaxReview() {
+  taxReviewRequest?.abort();
+  taxReviewData = undefined;
+  taxReviewResults.replaceChildren();
+  taxReviewExport.hidden = true;
+  taxReviewLoad.disabled = false;
+  taxReviewStatus.textContent = '';
+}
+
+function resetTaxReview() {
+  clearTaxReview();
+  taxReviewTools.hidden = true;
+  taxReviewTools.open = false;
+  taxReviewYear.value = String(new Date().getFullYear() - 1);
+}
+
+taxReviewYear.addEventListener('input', clearTaxReview);
+taxReviewForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  clearTaxReview();
+  const request = new AbortController();
+  taxReviewRequest = request;
+  const year = taxReviewYear.value;
+  taxReviewLoad.disabled = true;
+  taxReviewStatus.textContent = 'Loading payment totals…';
+  try {
+    const result = await readResponse<{ totals: TaxReviewTotal[] }>(
+      await fetchCloseout(`/api/v1/tax-review/${encodeURIComponent(year)}`, request));
+    if (request.signal.aborted) return;
+    taxReviewData = { year, totals: result.totals };
+    for (const total of result.totals) {
+      const item = document.createElement('li');
+      item.textContent = [total.payee_name, total.payee_type.replace('_', ' '), usd.format(Number(total.net_total))].join(' · ');
+      taxReviewResults.append(item);
+    }
+    taxReviewExport.hidden = !result.totals.length;
+    taxReviewStatus.textContent = result.totals.length ? '' : 'No eligible recorded payments found for this year.';
+  } catch (error) {
+    if (!request.signal.aborted) taxReviewStatus.textContent = error instanceof Error ? error.message : 'Unable to load totals.';
+  } finally {
+    if (!request.signal.aborted) taxReviewLoad.disabled = false;
+  }
+});
+
+taxReviewExport.addEventListener('click', () => {
+  if (!taxReviewData) return;
+  const quote = (text: string) => {
+    const safe = /^[\s]*[=+\-@]/.test(text) || /^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  const csv = ['Payee type,Payee name,Net payment total', ...taxReviewData.totals.map(total =>
+    [quote(total.payee_type), quote(total.payee_name), String(Number(total.net_total).toFixed(2))].join(','))].join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `PRS-1099-Review-${taxReviewData.year}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+});

@@ -492,6 +492,19 @@ def change_closeout_status(gig_id: UUID, transition: CloseoutTransition,
     return {"status": status}
 
 
+@app.get("/api/v1/tax-review/{year}")
+def tax_review(year: int, authorization: str | None = Header(default=None)):
+    if not 2000 <= year <= 2100:
+        raise HTTPException(422, "Choose a year from 2000 to 2100.")
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_TAX_REVIEW_ENABLED") != "1":
+            raise HTTPException(503, "Tax review is disabled in this environment.")
+        totals = upstream(client, "POST", "/rest/v1/rpc/prs_browser_tax_payment_totals",
+                          headers={"Authorization": authorization}, json={"p_year": year})
+    return {"totals": [{field: row[field] for field in ("payee_type", "payee_name", "net_total")} for row in totals]}
+
+
 class CloseoutNotes(BaseModel):
     previous: str | None
     notes: str = Field(max_length=5000)

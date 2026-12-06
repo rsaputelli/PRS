@@ -101,6 +101,16 @@
         </form>
         <p id="staffing-result" role="status"></p>
       </details>
+      <details id="tax-review-tools" hidden>
+        <summary>1099 payment review</summary>
+        <form id="tax-review-form">
+          <label>Tax year<input name="year" type="number" min="2000" max="2100" required></label>
+          <button type="submit">Load payment totals</button>
+        </form>
+        <button id="tax-review-export" type="button" hidden>Download review CSV</button>
+        <ul id="tax-review-results"></ul>
+        <p id="tax-review-status" role="status"></p>
+      </details>
       <details id="contract-tools" hidden>
         <summary>Private-event contract drafts</summary>
         <button type="button" id="load-contracts">Load private gigs</button>
