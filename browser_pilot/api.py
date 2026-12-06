@@ -1165,4 +1165,9 @@ def venue_confirmation(request: VenueConfirmationRequest):
     return booking
 
 
+@app.get("/healthz")
+def healthcheck():
+    return {"status": "ok"}
+
+
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))

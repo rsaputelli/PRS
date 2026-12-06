@@ -1,0 +1,18 @@
+services:
+  - name: prs-browser-pilot-staging
+    type: web
+    runtime: docker
+    plan: starter
+    branch: codex/typescript-schedule-pilot
+    dockerfilePath: ./browser_pilot/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: SUPABASE_URL
+        value: https://hosyytiivaxcybixiaby.supabase.co
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: PRS_BROWSER_DRAFTS_ENABLED
+        value: "1"
+      - key: PRS_BROWSER_STAGING_SUBMISSION_ENABLED
+        value: "1"
