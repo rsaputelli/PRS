@@ -1,7 +1,7 @@
 :root { color-scheme: light; font: 16px system-ui, sans-serif; color: #23262b; background: #f6f5f2; }
 main { max-width: 62rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
 header { border-bottom: 2px solid #292e34; margin-bottom: 1.5rem; }
-header p { font-weight: bold; color: #793d29; margin: 0; }
+.prs-logo { display: block; width: clamp(7rem, 22vw, 11rem); height: auto; }
 h1 { font-size: clamp(2rem, 6vw, 4rem); margin: .15em 0 .35em; }
 form, .filters { display: flex; flex-wrap: wrap; align-items: end; gap: .85rem; }
 [hidden] { display: none !important; }
