@@ -144,6 +144,7 @@ function clearBooking() {
   resetCloseout();
   resetContracts();
   resetTaxReview();
+  resetTaxRecords();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -187,6 +188,7 @@ async function loadSchedule() {
     closeoutTools.hidden = legacyTools.hidden;
     contractTools.hidden = legacyTools.hidden;
     taxReviewTools.hidden = legacyTools.hidden;
+    taxRecordTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -1781,4 +1783,110 @@ taxReviewExport.addEventListener('click', () => {
   link.download = `PRS-1099-Review-${taxReviewData.year}.csv`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+type TaxRecord = { version: string; tin_last4: string | null; w9_received: boolean };
+const taxRecordTools = document.querySelector<HTMLDetailsElement>('#tax-record-tools')!;
+const taxPayeeType = document.querySelector<HTMLSelectElement>('#tax-payee-type')!;
+const taxPayee = document.querySelector<HTMLSelectElement>('#tax-payee')!;
+const taxPayeeLoad = document.querySelector<HTMLButtonElement>('#load-tax-payees')!;
+const taxRecordForm = document.querySelector<HTMLFormElement>('#tax-record-form')!;
+const taxRecordSummary = document.querySelector<HTMLParagraphElement>('#tax-record-summary')!;
+const taxRecordStatus = document.querySelector<HTMLParagraphElement>('#tax-record-status')!;
+const taxRecordSave = taxRecordForm.querySelector<HTMLButtonElement>('button')!;
+let taxRecordRequest: AbortController | undefined;
+let taxRecordVersion: string | undefined;
+
+function clearTaxRecord() {
+  taxRecordRequest?.abort();
+  taxRecordForm.reset();
+  taxRecordForm.hidden = true;
+  taxRecordVersion = undefined;
+  taxRecordSave.disabled = false;
+  taxRecordSummary.textContent = taxRecordStatus.textContent = '';
+}
+
+function clearTaxPayees() {
+  clearTaxRecord();
+  taxPayee.replaceChildren(new Option('Select a payee', ''));
+  taxPayee.disabled = true;
+  taxPayeeLoad.disabled = false;
+}
+
+function resetTaxRecords() {
+  clearTaxPayees();
+  taxRecordTools.hidden = true;
+  taxRecordTools.open = false;
+  taxPayeeType.selectedIndex = 0;
+}
+
+function showTaxRecord(record: TaxRecord) {
+  taxRecordVersion = record.version;
+  taxRecordForm.reset();
+  const w9 = taxRecordForm.elements.namedItem('w9_received') as HTMLInputElement;
+  w9.checked = record.w9_received;
+  taxRecordSummary.textContent = record.tin_last4
+    ? `Tax ID on file ending in ${record.tin_last4}. Leave both tax ID fields blank to update only W-9 status.`
+    : 'No tax ID on file.';
+  taxRecordForm.hidden = false;
+}
+
+taxPayeeType.addEventListener('change', clearTaxPayees);
+taxPayeeLoad.addEventListener('click', async () => {
+  clearTaxPayees();
+  const request = new AbortController();
+  taxRecordRequest = request;
+  taxPayeeLoad.disabled = true;
+  taxRecordStatus.textContent = 'Loading payees…';
+  try {
+    const result = await readResponse<{ payees: GigReference[] }>(
+      await fetchCloseout(`/api/v1/tax-records/${taxPayeeType.value}`, request));
+    if (request.signal.aborted) return;
+    for (const item of result.payees) taxPayee.add(new Option(item.label || 'Unnamed payee', item.id));
+    taxPayee.disabled = !result.payees.length;
+    taxRecordStatus.textContent = result.payees.length ? '' : 'No payees found.';
+  } catch (error) {
+    if (!request.signal.aborted) taxRecordStatus.textContent = error instanceof Error ? error.message : 'Unable to load payees.';
+  } finally {
+    if (!request.signal.aborted) taxPayeeLoad.disabled = false;
+  }
+});
+
+async function requestTaxRecord(changes?: Record<string, FormDataEntryValue | boolean>) {
+  if (!taxPayee.value) return;
+  taxRecordRequest?.abort();
+  const request = new AbortController();
+  taxRecordRequest = request;
+  taxRecordSave.disabled = true;
+  taxRecordStatus.textContent = changes ? 'Saving tax record…' : 'Loading tax record…';
+  try {
+    const response = await fetch(`/api/v1/tax-records/${taxPayeeType.value}/${encodeURIComponent(taxPayee.value)}`, {
+      method: changes ? 'PUT' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: changes ? JSON.stringify(changes) : undefined, signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const record = await readResponse<TaxRecord>(response);
+    if (request.signal.aborted) return;
+    showTaxRecord(record);
+    taxRecordStatus.textContent = changes ? 'Tax record saved.' : '';
+  } catch (error) {
+    if (!request.signal.aborted) taxRecordStatus.textContent = error instanceof Error ? error.message : 'Unable to load or save the tax record.';
+  } finally {
+    if (!request.signal.aborted) taxRecordSave.disabled = false;
+  }
+}
+
+taxPayee.addEventListener('change', () => { clearTaxRecord(); void requestTaxRecord(); });
+taxRecordForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!taxRecordVersion || taxRecordSave.disabled) return;
+  const form = new FormData(taxRecordForm);
+  for (const input of taxRecordForm.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = '';
+  void requestTaxRecord({ ...Object.fromEntries(form), version: taxRecordVersion, w9_received: form.has('w9_received') });
 });

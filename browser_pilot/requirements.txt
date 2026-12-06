@@ -5,3 +5,4 @@ docxtpl>=0.16.7,<1
 google-api-python-client>=2.121,<3
 google-auth>=2.29,<3
 google-auth-oauthlib>=1.2,<2
+cryptography>=44,<53

@@ -101,6 +101,23 @@
         </form>
         <p id="staffing-result" role="status"></p>
       </details>
+      <details id="tax-record-tools" hidden>
+        <summary>Manage staging tax records</summary>
+        <label>Payee type<select id="tax-payee-type">
+          <option value="musician">Musician</option><option value="agent">Agent</option>
+          <option value="sound_tech">Sound tech</option>
+        </select></label>
+        <button id="load-tax-payees" type="button">Load payees</button>
+        <label>Payee<select id="tax-payee" disabled><option value="">Select a payee</option></select></label>
+        <form id="tax-record-form" hidden autocomplete="off">
+          <label>New or replacement tax ID<input name="tin" type="password" autocomplete="new-password" maxlength="20"></label>
+          <label>Confirm tax ID<input name="confirm_tin" type="password" autocomplete="new-password" maxlength="20"></label>
+          <label><span><input name="w9_received" type="checkbox"> W-9 received</span></label>
+          <button type="submit">Save staging tax record</button>
+        </form>
+        <p id="tax-record-summary"></p>
+        <p id="tax-record-status" role="status"></p>
+      </details>
       <details id="tax-review-tools" hidden>
         <summary>1099 payment review</summary>
         <form id="tax-review-form">

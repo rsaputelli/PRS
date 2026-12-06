@@ -492,6 +492,71 @@ def change_closeout_status(gig_id: UUID, transition: CloseoutTransition,
     return {"status": status}
 
 
+TAX_DIRECTORY_TABLES = {"musician": "musicians", "agent": "agents", "sound_tech": "sound_techs"}
+PayeeType = Literal["musician", "agent", "sound_tech"]
+
+
+class TaxRecordEdit(BaseModel):
+    version: str = Field(pattern=r"^(new|[0-9a-f]{32})$")
+    tin: str = Field(default="", max_length=20, pattern=r"^[0-9 -]*$")
+    confirm_tin: str = Field(default="", max_length=20, pattern=r"^[0-9 -]*$")
+    w9_received: StrictBool
+
+
+def enable_tax_records():
+    if os.getenv("PRS_BROWSER_STAGING_TAX_RECORDS_ENABLED") != "1":
+        raise HTTPException(503, "Staging tax records are disabled in this environment.")
+
+
+@app.get("/api/v1/tax-records/{payee_type}")
+def tax_record_payees(payee_type: PayeeType, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        enable_tax_records()
+        return {"payees": gig_reference_choices(client, authorization, TAX_DIRECTORY_TABLES[payee_type], "display_name")}
+
+
+@app.get("/api/v1/tax-records/{payee_type}/{payee_id}")
+def get_tax_record(payee_type: PayeeType, payee_id: UUID, authorization: str | None = Header(default=None)):
+    return call_tax_record(payee_type, payee_id, authorization)
+
+
+@app.put("/api/v1/tax-records/{payee_type}/{payee_id}")
+def save_tax_record(payee_type: PayeeType, payee_id: UUID, edit: TaxRecordEdit,
+                    authorization: str | None = Header(default=None)):
+    return call_tax_record(payee_type, payee_id, authorization, edit)
+
+
+def call_tax_record(payee_type, payee_id, authorization, edit=None):
+    from lib.tax_crypto import encrypt_tin, get_fernet, last4, normalize_tin
+
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        enable_tax_records()
+        service_key = os.getenv("PRS_BROWSER_STAGING_TAX_SERVICE_KEY", "").strip()
+        if not service_key:
+            raise HTTPException(503, "The staging tax service is awaiting configuration.")
+        change = None
+        if edit is not None:
+            tin, confirmation = normalize_tin(edit.tin), normalize_tin(edit.confirm_tin)
+            if tin != confirmation or (tin and len(tin) != 9) or (not tin and edit.version == "new"):
+                raise HTTPException(422, "Enter and confirm a nine-digit tax ID for a new or replacement record.")
+            change = {"version": edit.version, "w9_received": edit.w9_received}
+            if tin:
+                try:
+                    fernet = get_fernet(os.getenv("PRS_BROWSER_STAGING_TAX_ENCRYPTION_KEY", ""))
+                except ValueError as exc:
+                    raise HTTPException(503, "The staging tax encryption key is unavailable.") from exc
+                change.update(tin_ciphertext=encrypt_tin(tin, fernet), tin_last4=last4(tin), tin_key_version=1)
+        record = upstream(client, "POST", "/rest/v1/rpc/prs_browser_tax_record",
+                          headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
+                          json={"p_type": payee_type, "p_payee_id": str(payee_id), "p_change": change})
+    if record is None:
+        raise HTTPException(404 if edit is None else 409,
+                            "The payee is unavailable or the tax record changed. Reload it before saving.")
+    return {field: record[field] for field in ("version", "tin_last4", "w9_received")}
+
+
 @app.get("/api/v1/tax-review/{year}")
 def tax_review(year: int, authorization: str | None = Header(default=None)):
     if not 2000 <= year <= 2100:
