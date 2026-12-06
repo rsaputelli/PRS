@@ -963,7 +963,7 @@ def send_test_notification(gig_id: UUID, notification: TestNotification,
         preview = next((entry for entry in previews if entry["id"] == notification.preview_id), None)
         if preview is None:
             raise HTTPException(409, "This preview changed. Load the messages again before sending a test.")
-        delivery_key = sha256(f"{gig_id}:{notification.preview_id}:{settings[2].lower()}".encode()).hexdigest()
+        delivery_key = sha256(f"{gig_id}:{notification.preview_id}:{settings.destination.lower()}".encode()).hexdigest()
         table = "prs_browser_test_delivery"
         claim = upstream(client, "POST", f"/rest/v1/{table}", params={"on_conflict": "delivery_key"},
                          headers={"Authorization": authorization, "Prefer": "resolution=ignore-duplicates,return=representation"},
@@ -989,7 +989,8 @@ def send_test_notification(gig_id: UUID, notification: TestNotification,
 @app.post("/api/v1/gig-editor/{gig_id}/calendar")
 def sync_gig_calendar(gig_id: UUID, authorization: str | None = Header(default=None)):
     calendar_id = os.getenv("PRS_BROWSER_STAGING_CALENDAR_ID", "").strip()
-    credential_path = os.getenv("PRS_BROWSER_STAGING_CALENDAR_CREDENTIALS", "").strip()
+    oauth_path = os.getenv("PRS_BROWSER_GOOGLE_OAUTH_CREDENTIALS", "").strip()
+    credential_path = oauth_path or os.getenv("PRS_BROWSER_STAGING_CALENDAR_CREDENTIALS", "").strip()
     with supabase() as client:
         authorize_directory_access(client, authorization)
         if (os.getenv("PRS_BROWSER_STAGING_CALENDAR_ENABLED") != "1" or not calendar_id
@@ -1018,7 +1019,7 @@ def sync_gig_calendar(gig_id: UUID, authorization: str | None = Header(default=N
     try:
         from browser_pilot.calendar_sync import calendar_service, sync_gig_event
 
-        action = sync_gig_event(calendar_service(credential_path), calendar_id, gig, str(gig_id))
+        action = sync_gig_event(calendar_service(credential_path, oauth=bool(oauth_path)), calendar_id, gig, str(gig_id))
     except Exception as exc:
         raise HTTPException(502, "The staging calendar could not be updated.") from exc
     return {"action": action}
