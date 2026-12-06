@@ -147,13 +147,13 @@
         <p id="receipt-feedback" role="status"></p>
         <button type="button" id="load-payees" hidden>Load payees</button>
         <form id="payment-form" hidden>
-          <label>Payee<select id="payment-payee" required></select></label>
+          <label>Payees<select id="payment-payee" multiple size="6" required></select></label>
           <label>Paid on<input name="paid_on" type="date" required></label>
-          <label>Gross paid<input name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" required></label>
+          <label>Gross paid per payee<input name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" required></label>
           <label>Method<select name="method"><option>Check</option><option>Zelle</option><option>Cash</option><option>Venmo</option><option>Other</option></select></label>
           <label>Reference or notes<input name="reference" maxlength="1000"></label>
-          <label><span><input name="allow_additional" type="checkbox"> Allow an additional payment to this payee</span></label>
-          <button type="submit">Record staging payment</button>
+          <label><span><input name="allow_additional" type="checkbox"> Allow additional payments to payees already paid</span></label>
+          <button type="submit">Record staging payments</button>
         </form>
         <p id="payment-feedback" role="status"></p>
       </details>

@@ -421,6 +421,31 @@ def record_payee_payment(gig_id: UUID, payment: PayeePayment,
     return {"payment_id": payment_id}
 
 
+class BulkPayeePayments(BaseModel):
+    entries: list[PayeePayment] = Field(min_length=1, max_length=20)
+
+
+@app.post("/api/v1/closeout/{gig_id}/payments/bulk")
+def record_bulk_payee_payments(gig_id: UUID, batch: BulkPayeePayments,
+                               authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_CLOSEOUT_ENABLED") != "1":
+            raise HTTPException(503, "Closeout edits are disabled in this environment.")
+        entries = batch.entries
+        if len({item.request_id for item in entries}) != len(entries) or len({
+            (item.kind, item.payee_id, item.role or None) for item in entries
+        }) != len(entries):
+            raise HTTPException(422, "Select each payee and role only once per batch.")
+        payment_ids = upstream(client, "POST", "/rest/v1/rpc/prs_browser_record_bulk_payments",
+                               headers={"Authorization": authorization},
+                               json={"p_gig_id": str(gig_id),
+                                     "p_entries": batch.model_dump(mode="json")["entries"]})
+    if payment_ids is None:
+        raise HTTPException(409, "The batch was not saved. Check the gig, payees and existing payments.")
+    return {"payment_ids": payment_ids}
+
+
 class CloseoutReceipt(BaseModel):
     request_id: UUID
     received_on: date
