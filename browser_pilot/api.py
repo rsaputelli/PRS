@@ -2,6 +2,7 @@
 import os
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -644,34 +645,77 @@ def update_gig_staffing(gig_id: UUID, edit: StaffingEdit, authorization: str | N
     return {"saved": True}
 
 
+def gig_notification_previews(client, gig_id, authorization):
+    from browser_pilot.notification_preview import preview_notifications
+
+    gig_filter = f"eq.{gig_id}"
+    gigs = rows(client, "gigs", authorization, select=f"{GIG_FIELDS},agent_id,sound_tech_id,sound_provided,notes",
+                id=gig_filter)
+    if not gigs:
+        raise HTTPException(404, "Gig not found.")
+    gig = gigs[0]
+    contacts = {}
+    for table, key, fields in (
+        ("venues", "venue_id", "name,address_line1,address_line2,city,state,postal_code"),
+        ("agents", "agent_id", "display_name,email"),
+        ("sound_techs", "sound_tech_id", "display_name,email"),
+    ):
+        identifier = gig.get(key)
+        if identifier:
+            records = rows(client, table, authorization, select=fields, id=f"eq.{identifier}", limit=1)
+            if records:
+                contacts[table] = records[0]
+    players = rows(client, "gig_musicians", authorization,
+                   select="role,musicians:musician_id(id,display_name,stage_name,email)",
+                   gig_id=gig_filter, order="role.asc,musician_id.asc")
+    return preview_notifications(gig, contacts.get("venues", {}), players,
+                                 contacts.get("agents"), contacts.get("sound_techs"))
+
+
 @app.get("/api/v1/gig-editor/{gig_id}/notifications")
 def get_notification_previews(gig_id: UUID, authorization: str | None = Header(default=None)):
-    from browser_pilot.notification_preview import preview_notifications
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        return {"messages": gig_notification_previews(client, gig_id, authorization)}
+
+
+class TestNotification(BaseModel):
+    preview_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@app.post("/api/v1/gig-editor/{gig_id}/notifications/test")
+def send_test_notification(gig_id: UUID, notification: TestNotification,
+                           authorization: str | None = Header(default=None)):
+    from browser_pilot.test_delivery import deliver_test_notification, staging_mail_settings
 
     with supabase() as client:
         authorize_directory_access(client, authorization)
-        gig_filter = f"eq.{gig_id}"
-        gigs = rows(client, "gigs", authorization, select=f"{GIG_FIELDS},agent_id,sound_tech_id,sound_provided,notes",
-                    id=gig_filter)
-        if not gigs:
-            raise HTTPException(404, "Gig not found.")
-        gig = gigs[0]
-        contacts = {}
-        for table, key, fields in (
-            ("venues", "venue_id", "name,address_line1,address_line2,city,state,postal_code"),
-            ("agents", "agent_id", "display_name,email"),
-            ("sound_techs", "sound_tech_id", "display_name,email"),
-        ):
-            identifier = gig.get(key)
-            if identifier:
-                records = rows(client, table, authorization, select=fields, id=f"eq.{identifier}", limit=1)
-                if records:
-                    contacts[table] = records[0]
-        players = rows(client, "gig_musicians", authorization,
-                       select="role,musicians:musician_id(id,display_name,stage_name,email)",
-                       gig_id=gig_filter, order="role.asc")
-    return {"messages": preview_notifications(gig, contacts.get("venues", {}), players,
-                                             contacts.get("agents"), contacts.get("sound_techs"))}
+        settings = staging_mail_settings()
+        previews = gig_notification_previews(client, gig_id, authorization)
+        preview = next((entry for entry in previews if entry["id"] == notification.preview_id), None)
+        if preview is None:
+            raise HTTPException(409, "This preview changed. Load the messages again before sending a test.")
+        delivery_key = sha256(f"{gig_id}:{notification.preview_id}:{settings[2].lower()}".encode()).hexdigest()
+        table = "prs_browser_test_delivery"
+        claim = upstream(client, "POST", f"/rest/v1/{table}", params={"on_conflict": "delivery_key"},
+                         headers={"Authorization": authorization, "Prefer": "resolution=ignore-duplicates,return=representation"},
+                         json={"delivery_key": delivery_key})
+        if not claim:
+            saved = rows(client, table, authorization, select="status", delivery_key=f"eq.{delivery_key}")
+            if saved and saved[0]["status"] == "sent":
+                return {"status": "already_sent"}
+            raise HTTPException(409, "This test send is pending or unverified. Check the staging mailbox.")
+        status = "sent"
+        try:
+            deliver_test_notification(settings, preview)
+        except Exception:
+            status = "uncertain"
+        upstream(client, "PATCH", f"/rest/v1/{table}", params={"delivery_key": f"eq.{delivery_key}"},
+                 headers={"Authorization": authorization, "Prefer": "return=representation"},
+                 json={"status": status})
+        if status != "sent":
+            raise HTTPException(502, "Delivery could not be confirmed. Check the staging mailbox.")
+    return {"status": "sent"}
 
 
 @app.post("/api/v1/gig-editor/{gig_id}/calendar")

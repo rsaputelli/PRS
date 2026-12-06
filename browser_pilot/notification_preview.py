@@ -1,5 +1,7 @@
 """Build booking notification previews without invoking the delivery provider."""
+import json
 import re
+from hashlib import sha256
 
 _EMAIL = re.compile(r"[^@\s<>;,]+@[^@\s<>;,]+\.[^@\s<>;,]+")
 
@@ -49,4 +51,7 @@ def preview_notifications(gig, venue, players, agent, sound):
         previews.append({"kind": kind, "name": name, "email": email,
                          "subject": f"{kind} booking update: {title} ({event_date})",
                          "body": "\n".join(message)})
+    for index, preview in enumerate(previews):
+        contents = json.dumps([index, preview], sort_keys=True, ensure_ascii=False)
+        preview["id"] = sha256(contents.encode()).hexdigest()
     return previews

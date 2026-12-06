@@ -1462,9 +1462,10 @@ calendarSync.addEventListener('click', async () => {
   }
 });
 
-type NotificationPreview = { kind: string; name: string; email: string | null; subject: string; body: string };
+type NotificationPreview = { id: string; kind: string; name: string; email: string | null; subject: string; body: string };
 const notificationPreviews = document.querySelector<HTMLDetailsElement>('#notification-previews')!;
 const notificationLoad = document.querySelector<HTMLButtonElement>('#load-notification-previews')!;
+const notificationTest = document.querySelector<HTMLButtonElement>('#send-notification-test')!;
 const notificationRecipient = document.querySelector<HTMLSelectElement>('#notification-recipient')!;
 const notificationMessage = document.querySelector<HTMLElement>('#notification-message')!;
 const notificationSubject = document.querySelector<HTMLHeadingElement>('#notification-subject')!;
@@ -1486,7 +1487,7 @@ function resetNotifications() {
   clearNotificationMessages();
   notificationPreviews.hidden = true;
   notificationPreviews.open = false;
-  notificationLoad.disabled = false;
+  notificationLoad.disabled = notificationTest.disabled = false;
   notificationResult.textContent = '';
 }
 
@@ -1523,5 +1524,33 @@ notificationLoad.addEventListener('click', async () => {
     if (!request.signal.aborted) notificationResult.textContent = error instanceof Error ? error.message : 'Unable to load previews.';
   } finally {
     if (!request.signal.aborted) notificationLoad.disabled = false;
+  }
+});
+
+notificationTest.addEventListener('click', async () => {
+  const preview = notificationMessages[notificationRecipient.selectedIndex];
+  if (!editingGig || !preview || notificationTest.disabled) return;
+  const request = new AbortController();
+  notificationRequest = request;
+  notificationTest.disabled = notificationLoad.disabled = notificationRecipient.disabled = true;
+  notificationResult.textContent = 'Sending to the staging mailbox…';
+  try {
+    const response = await fetch(`/api/v1/gig-editor/${encodeURIComponent(editingGig.id)}/notifications/test`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preview_id: preview.id }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const result = await readResponse<{ status: 'sent' | 'already_sent' }>(response);
+    if (!request.signal.aborted) notificationResult.textContent = result.status === 'already_sent'
+      ? 'This preview was already sent to the staging mailbox.' : 'Preview sent to the staging mailbox.';
+  } catch (error) {
+    if (!request.signal.aborted) notificationResult.textContent = error instanceof Error ? error.message : 'Unable to send the preview.';
+  } finally {
+    if (!request.signal.aborted) notificationTest.disabled = notificationLoad.disabled = notificationRecipient.disabled = false;
   }
 });
