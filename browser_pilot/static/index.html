@@ -118,6 +118,21 @@
         <label>Gig<select id="closeout-gig" disabled><option value="">Select a gig</option></select></label>
         <button type="button" id="more-closeout" hidden>Load more gigs</button>
         <p id="closeout-summary" role="status"></p>
+        <details id="closeout-records" hidden>
+          <summary>Receipt and payment records</summary>
+          <label>Records<select id="closeout-record-kind">
+            <option value="receipts">Receipts</option><option value="payments">Payments</option>
+          </select></label>
+          <button id="load-closeout-records" type="button">Load records</button>
+          <ul id="closeout-record-list"></ul>
+          <button id="more-closeout-records" type="button" hidden>Load more records</button>
+          <p id="closeout-record-status" role="status"></p>
+        </details>
+        <form id="closeout-notes-form" hidden>
+          <label>Closeout notes<textarea name="notes" maxlength="5000"></textarea></label>
+          <button type="submit">Save staging notes</button>
+          <p id="closeout-notes-status" role="status"></p>
+        </form>
         <button type="button" id="change-closeout-status" hidden></button>
         <p id="closeout-feedback" role="status"></p>
         <form id="receipt-form" hidden>

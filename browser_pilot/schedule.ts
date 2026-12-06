@@ -687,6 +687,9 @@ closeoutGig.addEventListener('change', async () => {
       await fetchCloseout(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}`, request));
     if (request.signal.aborted) return;
     const status = result.status;
+    closeoutRecords.hidden = closeoutNotesForm.hidden = false;
+    originalCloseoutNotes = result.notes;
+    closeoutNotes.value = result.notes ?? '';
     if (status === 'open' || status === 'draft' || status === 'closed') {
       selectedCloseoutStatus = status;
       receiptForm.hidden = status === 'closed';
@@ -703,6 +706,7 @@ closeoutGig.addEventListener('change', async () => {
 });
 
 function clearCloseoutAction() {
+  resetReconciliation();
   resetPaymentEditor();
   receiptRequest?.abort();
   receiptKey = undefined;
@@ -1552,5 +1556,108 @@ notificationTest.addEventListener('click', async () => {
     if (!request.signal.aborted) notificationResult.textContent = error instanceof Error ? error.message : 'Unable to send the preview.';
   } finally {
     if (!request.signal.aborted) notificationTest.disabled = notificationLoad.disabled = notificationRecipient.disabled = false;
+  }
+});
+
+type CloseoutEntry = {
+  amount: string | number | null; received_on?: string; paid_on?: string; receipt_type?: string;
+  kind?: string; payee_name?: string; role?: string; method?: string; reference?: string; notes?: string;
+};
+const closeoutRecords = document.querySelector<HTMLDetailsElement>('#closeout-records')!;
+const closeoutRecordKind = document.querySelector<HTMLSelectElement>('#closeout-record-kind')!;
+const closeoutRecordList = document.querySelector<HTMLUListElement>('#closeout-record-list')!;
+const closeoutRecordStatus = document.querySelector<HTMLParagraphElement>('#closeout-record-status')!;
+const loadCloseoutRecords = document.querySelector<HTMLButtonElement>('#load-closeout-records')!;
+const moreCloseoutRecords = document.querySelector<HTMLButtonElement>('#more-closeout-records')!;
+const closeoutNotesForm = document.querySelector<HTMLFormElement>('#closeout-notes-form')!;
+const closeoutNotes = closeoutNotesForm.querySelector<HTMLTextAreaElement>('textarea')!;
+const closeoutNotesSave = closeoutNotesForm.querySelector<HTMLButtonElement>('button')!;
+const closeoutNotesStatus = document.querySelector<HTMLParagraphElement>('#closeout-notes-status')!;
+let closeoutRecordsRequest: AbortController | undefined;
+let closeoutNotesRequest: AbortController | undefined;
+let nextCloseoutRecord: number | null = null;
+let originalCloseoutNotes: string | null;
+
+function clearCloseoutRecords() {
+  closeoutRecordsRequest?.abort();
+  nextCloseoutRecord = null;
+  closeoutRecordList.replaceChildren();
+  closeoutRecordStatus.textContent = '';
+  loadCloseoutRecords.disabled = moreCloseoutRecords.disabled = false;
+  moreCloseoutRecords.hidden = true;
+}
+
+function resetReconciliation() {
+  clearCloseoutRecords();
+  closeoutNotesRequest?.abort();
+  closeoutNotesForm.reset();
+  closeoutNotesStatus.textContent = '';
+  closeoutNotesSave.disabled = false;
+  closeoutRecords.hidden = closeoutNotesForm.hidden = true;
+  closeoutRecords.open = false;
+}
+
+async function fetchCloseoutRecords(offset: number) {
+  if (!closeoutGig.value) return;
+  if (!offset) clearCloseoutRecords();
+  closeoutRecordsRequest?.abort();
+  const request = new AbortController();
+  closeoutRecordsRequest = request;
+  loadCloseoutRecords.disabled = moreCloseoutRecords.disabled = true;
+  closeoutRecordStatus.textContent = 'Loading records…';
+  try {
+    const query = new URLSearchParams({ kind: closeoutRecordKind.value, offset: String(offset) });
+    const result = await readResponse<{ entries: CloseoutEntry[]; next_offset: number | null }>(
+      await fetchCloseout(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}/entries?${query}`, request));
+    if (request.signal.aborted) return;
+    for (const entry of result.entries) {
+      const item = document.createElement('li');
+      const title = document.createElement('h2');
+      title.textContent = [entry.received_on ?? entry.paid_on, entry.payee_name ?? entry.receipt_type ?? entry.kind,
+        entry.amount == null ? null : usd.format(Number(entry.amount))].filter(Boolean).join(' · ');
+      const details = document.createElement('p');
+      details.textContent = [entry.role, entry.method, entry.reference, entry.notes].filter(Boolean).join(' · ');
+      item.append(title, details);
+      closeoutRecordList.append(item);
+    }
+    nextCloseoutRecord = result.next_offset;
+    moreCloseoutRecords.hidden = nextCloseoutRecord === null;
+    closeoutRecordStatus.textContent = closeoutRecordList.children.length ? '' : 'No records found.';
+  } catch (error) {
+    if (!request.signal.aborted) closeoutRecordStatus.textContent = error instanceof Error ? error.message : 'Unable to load records.';
+  } finally {
+    if (!request.signal.aborted) loadCloseoutRecords.disabled = moreCloseoutRecords.disabled = false;
+  }
+}
+
+closeoutRecordKind.addEventListener('change', clearCloseoutRecords);
+loadCloseoutRecords.addEventListener('click', () => fetchCloseoutRecords(0));
+moreCloseoutRecords.addEventListener('click', () => { if (nextCloseoutRecord !== null) void fetchCloseoutRecords(nextCloseoutRecord); });
+closeoutNotesForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!closeoutGig.value || closeoutNotesSave.disabled) return;
+  const request = new AbortController();
+  closeoutNotesRequest = request;
+  closeoutNotesSave.disabled = true;
+  closeoutNotesStatus.textContent = 'Saving closeout notes…';
+  try {
+    const response = await fetch(`/api/v1/closeout/${encodeURIComponent(closeoutGig.value)}/notes`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ previous: originalCloseoutNotes, notes: closeoutNotes.value }), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    const data = await readResponse<{ notes: string }>(response);
+    if (request.signal.aborted) return;
+    originalCloseoutNotes = data.notes;
+    closeoutNotesStatus.textContent = 'Closeout notes saved.';
+  } catch (error) {
+    if (!request.signal.aborted) closeoutNotesStatus.textContent = error instanceof Error ? error.message : 'Unable to save notes.';
+  } finally {
+    if (!request.signal.aborted) closeoutNotesSave.disabled = false;
   }
 });

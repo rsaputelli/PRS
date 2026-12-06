@@ -467,12 +467,48 @@ def change_closeout_status(gig_id: UUID, transition: CloseoutTransition,
     return {"status": status}
 
 
+class CloseoutNotes(BaseModel):
+    previous: str | None
+    notes: str = Field(max_length=5000)
+
+
+@app.put("/api/v1/closeout/{gig_id}/notes")
+def save_closeout_notes(gig_id: UUID, notes: CloseoutNotes, authorization: str | None = Header(default=None)):
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_CLOSEOUT_ENABLED") != "1":
+            raise HTTPException(503, "Closeout edits are disabled in this environment.")
+        saved = upstream(client, "POST", "/rest/v1/rpc/prs_browser_save_closeout_notes",
+                         headers={"Authorization": authorization},
+                         json={"p_gig_id": str(gig_id), "p_previous": notes.previous, "p_notes": notes.notes})
+    if saved is not True:
+        raise HTTPException(409, "The notes changed or the gig is unavailable. Reload before saving.")
+    return {"notes": notes.notes}
+
+
+@app.get("/api/v1/closeout/{gig_id}/entries")
+def list_closeout_entries(gig_id: UUID, kind: Literal["receipts", "payments"] = "receipts",
+                          offset: int = 0, authorization: str | None = Header(default=None)):
+    if offset < 0:
+        raise HTTPException(422, "Invalid starting row.")
+    table, fields, date_field = (
+        ("gig_receipts", "id,amount,received_on,receipt_type,method,reference,notes", "received_on")
+        if kind == "receipts" else
+        ("gig_payments", "id,amount,paid_on,payee_name,role,kind,method,reference", "paid_on")
+    )
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        entries = rows(client, table, authorization, select=fields, gig_id=f"eq.{gig_id}",
+                       order=f"{date_field}.desc.nullslast,id.asc", limit=51, offset=offset)
+    return {"entries": entries[:50], "next_offset": offset + 50 if len(entries) > 50 else None}
+
+
 @app.get("/api/v1/closeout/{gig_id}")
 def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=None)):
     gig_filter = f"eq.{gig_id}"
     with supabase() as client:
         authorize_directory_access(client, authorization)
-        gigs = rows(client, "gigs", authorization, select="fee,closeout_status", id=gig_filter)
+        gigs = rows(client, "gigs", authorization, select="fee,closeout_status,closeout_notes", id=gig_filter)
         if not gigs:
             raise HTTPException(404, "Gig not found.")
         totals = {}
@@ -492,7 +528,7 @@ def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=No
     expected = Decimal(str(fee)) if fee is not None else None
     received = totals["gig_receipts"]
     paid = totals["gig_payments"]
-    return {"status": gigs[0]["closeout_status"], "expected": expected, "received": received, "paid": paid,
+    return {"status": gigs[0]["closeout_status"], "notes": gigs[0]["closeout_notes"], "expected": expected, "received": received, "paid": paid,
             "outstanding": expected - received if expected is not None else None}
 
 
