@@ -145,6 +145,7 @@ function clearBooking() {
   resetContracts();
   resetTaxReview();
   resetTaxRecords();
+  resetTaxBulk();
   legacyTools.hidden = true;
   legacyTools.open = false;
   bookingRequest?.abort();
@@ -189,6 +190,7 @@ async function loadSchedule() {
     contractTools.hidden = legacyTools.hidden;
     taxReviewTools.hidden = legacyTools.hidden;
     taxRecordTools.hidden = legacyTools.hidden;
+    taxBulkTools.hidden = legacyTools.hidden;
     pending = undefined;
     render();
   } catch (error) {
@@ -1890,3 +1892,89 @@ taxRecordForm.addEventListener('submit', event => {
   for (const input of taxRecordForm.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = '';
   void requestTaxRecord({ ...Object.fromEntries(form), version: taxRecordVersion, w9_received: form.has('w9_received') });
 });
+
+type TaxBulkApproval = {
+  proof: string; versions: string[];
+  rows: { row: number; payee_type: string; payee_id: string; tin_last4: string; w9_received: boolean }[];
+};
+const taxBulkTools = document.querySelector<HTMLDetailsElement>('#tax-bulk-tools')!;
+const taxBulkFile = document.querySelector<HTMLInputElement>('#tax-bulk-file')!;
+const taxBulkPreview = document.querySelector<HTMLButtonElement>('#tax-bulk-preview')!;
+const taxBulkSave = document.querySelector<HTMLButtonElement>('#tax-bulk-save')!;
+const taxBulkResults = document.querySelector<HTMLUListElement>('#tax-bulk-results')!;
+const taxBulkStatus = document.querySelector<HTMLParagraphElement>('#tax-bulk-status')!;
+let taxBulkRequest: AbortController | undefined;
+let taxBulkApproval: TaxBulkApproval | undefined;
+
+function clearTaxBulkPreview() {
+  taxBulkRequest?.abort();
+  taxBulkApproval = undefined;
+  taxBulkSave.hidden = true;
+  taxBulkPreview.disabled = taxBulkSave.disabled = false;
+  taxBulkResults.replaceChildren();
+  taxBulkStatus.textContent = '';
+}
+
+function resetTaxBulk() {
+  clearTaxBulkPreview();
+  taxBulkFile.value = '';
+  taxBulkTools.open = false;
+  taxBulkTools.hidden = true;
+}
+
+async function uploadTaxBulk(save: boolean) {
+  const file = taxBulkFile.files?.[0];
+  if (!file || file.size > 100000) {
+    taxBulkStatus.textContent = 'Select a CSV file of up to 100 KB.';
+    return;
+  }
+  const approval = taxBulkApproval;
+  if (save && !approval) return;
+  if (!save) clearTaxBulkPreview();
+  taxBulkRequest?.abort();
+  const request = new AbortController();
+  taxBulkRequest = request;
+  taxBulkPreview.disabled = taxBulkSave.disabled = true;
+  taxBulkStatus.textContent = save ? 'Saving tax records…' : 'Validating CSV…';
+  try {
+    const csv = await file.text();
+    if (request.signal.aborted) return;
+    const response = await fetch(`/api/v1/tax-bulk/${save ? 'save' : 'preview'}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(save && approval ? { csv, proof: approval.proof, versions: approval.versions } : { csv }),
+      signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    if (save) {
+      const result = await readResponse<{ saved: number }>(response);
+      if (request.signal.aborted) return;
+      clearTaxBulkPreview();
+      taxBulkFile.value = '';
+      taxBulkStatus.textContent = `${result.saved} staging tax records saved.`;
+    } else {
+      const result = await readResponse<TaxBulkApproval>(response);
+      if (request.signal.aborted) return;
+      taxBulkApproval = result;
+      for (const row of result.rows) {
+        const item = document.createElement('li');
+        item.textContent = `Row ${row.row} · ${row.payee_type} · ${row.payee_id} · Tax ID ending ${row.tin_last4} · W-9 ${row.w9_received ? 'received' : 'missing'}`;
+        taxBulkResults.append(item);
+      }
+      taxBulkSave.hidden = false;
+      taxBulkStatus.textContent = `${result.rows.length} rows validated. Review before saving.`;
+    }
+  } catch (error) {
+    if (!request.signal.aborted) taxBulkStatus.textContent = error instanceof Error ? error.message : 'Unable to process the upload.';
+  } finally {
+    if (!request.signal.aborted) taxBulkPreview.disabled = taxBulkSave.disabled = false;
+  }
+}
+
+taxBulkFile.addEventListener('change', clearTaxBulkPreview);
+taxBulkPreview.addEventListener('click', () => uploadTaxBulk(false));
+taxBulkSave.addEventListener('click', () => uploadTaxBulk(true));

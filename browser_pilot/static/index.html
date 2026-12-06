@@ -101,6 +101,15 @@
         </form>
         <p id="staffing-result" role="status"></p>
       </details>
+      <details id="tax-bulk-tools" hidden>
+        <summary>Bulk staging tax records</summary>
+        <p>Upload a mapping CSV for existing payees. This updates tax ID and W-9 status only.</p>
+        <label>Mapping CSV<input id="tax-bulk-file" type="file" accept=".csv,text/csv"></label>
+        <button id="tax-bulk-preview" type="button">Preview upload</button>
+        <ul id="tax-bulk-results"></ul>
+        <button id="tax-bulk-save" type="button" hidden>Save validated staging records</button>
+        <p id="tax-bulk-status" role="status"></p>
+      </details>
       <details id="tax-record-tools" hidden>
         <summary>Manage staging tax records</summary>
         <label>Payee type<select id="tax-payee-type">

@@ -1,4 +1,5 @@
 """Read-only browser adapter for the PRS schedule."""
+import hmac
 import os
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -229,6 +230,7 @@ def authorize_directory_access(client, authorization):
         raise HTTPException(401, "Sign in to manage directories.")
     user = upstream(client, "GET", "/auth/v1/user", headers={"Authorization": authorization})
     require_admin(client, authorization, f"eq.{user['id']}")
+    return user["id"]
 
 
 class RosterFields(BaseModel):
@@ -555,6 +557,69 @@ def call_tax_record(payee_type, payee_id, authorization, edit=None):
         raise HTTPException(404 if edit is None else 409,
                             "The payee is unavailable or the tax record changed. Reload it before saving.")
     return {field: record[field] for field in ("version", "tin_last4", "w9_received")}
+
+
+class TaxBulkPreview(BaseModel):
+    csv: str = Field(min_length=1, max_length=100000)
+
+
+class TaxBulkSave(TaxBulkPreview):
+    versions: list[str] = Field(min_length=1, max_length=100)
+    proof: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@app.post("/api/v1/tax-bulk/preview")
+def preview_tax_bulk(upload: TaxBulkPreview, authorization: str | None = Header(default=None)):
+    return call_tax_bulk(upload, authorization)
+
+
+@app.post("/api/v1/tax-bulk/save")
+def save_tax_bulk(upload: TaxBulkSave, authorization: str | None = Header(default=None)):
+    return call_tax_bulk(upload, authorization)
+
+
+def call_tax_bulk(upload, authorization):
+    from browser_pilot.tax_bulk import parse_tax_csv, preview_signature
+    from lib.tax_crypto import encrypt_tin, get_fernet, last4
+
+    with supabase() as client:
+        actor = authorize_directory_access(client, authorization)
+        enable_tax_records()
+        key = os.getenv("PRS_BROWSER_STAGING_TAX_ENCRYPTION_KEY", "").strip()
+        service_key = os.getenv("PRS_BROWSER_STAGING_TAX_SERVICE_KEY", "").strip()
+        if not key or not service_key:
+            raise HTTPException(503, "The staging tax service is awaiting configuration.")
+        try:
+            fernet = get_fernet(key)
+        except ValueError as exc:
+            raise HTTPException(503, "The staging tax encryption key is unavailable.") from exc
+        records = parse_tax_csv(upload.csv)
+        entries = [{field: row[field] for field in ("row", "payee_type", "payee_id")} for row in records]
+        save = isinstance(upload, TaxBulkSave)
+        if save:
+            if len(upload.versions) != len(records) or not hmac.compare_digest(
+                upload.proof, preview_signature(key, actor, records, upload.versions)
+            ):
+                raise HTTPException(409, "The approved preview does not match this upload. Preview the file again.")
+            for entry, row, version in zip(entries, records, upload.versions):
+                entry["change"] = {"version": version, "tin_ciphertext": encrypt_tin(row["tin"], fernet),
+                                   "tin_last4": last4(row["tin"]), "tin_key_version": 1,
+                                   "w9_received": row["w9_received"]}
+        result = upstream(client, "POST", "/rest/v1/rpc/prs_browser_bulk_tax_records",
+                          headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
+                          json={"p_entries": entries, "p_save": save})
+    if result is None:
+        raise HTTPException(409, "A payee or tax record changed. No rows were saved.")
+    if save:
+        return {"saved": len(result)}
+    by_row = {item["row"]: item["record"] for item in result}
+    missing = [str(row["row"]) for row in records if not by_row.get(row["row"])]
+    if missing:
+        raise HTTPException(422, "Payees were not found for CSV rows " + ", ".join(missing) + ".")
+    versions = [by_row[row["row"]]["version"] for row in records]
+    return {"rows": [{**entry, "tin_last4": last4(row["tin"]), "w9_received": row["w9_received"]}
+                     for entry, row in zip(entries, records)],
+            "versions": versions, "proof": preview_signature(key, actor, records, versions)}
 
 
 @app.get("/api/v1/tax-review/{year}")
