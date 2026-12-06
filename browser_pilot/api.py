@@ -503,6 +503,23 @@ def list_closeout_entries(gig_id: UUID, kind: Literal["receipts", "payments"] = 
     return {"entries": entries[:50], "next_offset": offset + 50 if len(entries) > 50 else None}
 
 
+@app.delete("/api/v1/closeout/{gig_id}/entries/{kind}/{entry_id}")
+def delete_closeout_entry(gig_id: UUID, kind: Literal["receipts", "payments"], entry_id: str,
+                          authorization: str | None = Header(default=None)):
+    if not entry_id.isascii() or not entry_id.replace("-", "").isalnum() or len(entry_id) > 64:
+        raise HTTPException(422, "Invalid transaction ID.")
+    with supabase() as client:
+        authorize_directory_access(client, authorization)
+        if os.getenv("PRS_BROWSER_STAGING_CLOSEOUT_DELETION_ENABLED") != "1":
+            raise HTTPException(503, "Closeout deletion is disabled in this environment.")
+        deleted = upstream(client, "POST", "/rest/v1/rpc/prs_browser_delete_closeout_entry",
+                           headers={"Authorization": authorization},
+                           json={"p_gig_id": str(gig_id), "p_kind": kind, "p_entry_id": entry_id})
+    if deleted is not True:
+        raise HTTPException(409, "Only pilot-created entries on open or draft gigs can be deleted here.")
+    return {"deleted": True}
+
+
 @app.get("/api/v1/closeout/{gig_id}")
 def closeout_summary(gig_id: UUID, authorization: str | None = Header(default=None)):
     gig_filter = f"eq.{gig_id}"

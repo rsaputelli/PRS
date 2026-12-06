@@ -1560,7 +1560,7 @@ notificationTest.addEventListener('click', async () => {
 });
 
 type CloseoutEntry = {
-  amount: string | number | null; received_on?: string; paid_on?: string; receipt_type?: string;
+  id: string | number; amount: string | number | null; received_on?: string; paid_on?: string; receipt_type?: string;
   kind?: string; payee_name?: string; role?: string; method?: string; reference?: string; notes?: string;
 };
 const closeoutRecords = document.querySelector<HTMLDetailsElement>('#closeout-records')!;
@@ -1618,6 +1618,14 @@ async function fetchCloseoutRecords(offset: number) {
       const details = document.createElement('p');
       details.textContent = [entry.role, entry.method, entry.reference, entry.notes].filter(Boolean).join(' · ');
       item.append(title, details);
+      if (selectedCloseoutStatus === 'open' || selectedCloseoutStatus === 'draft') {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.textContent = 'Delete pilot entry';
+        action.setAttribute('aria-label', `Delete pilot entry: ${title.textContent}`);
+        action.addEventListener('click', () => deleteCloseoutRecord(entry, action));
+        item.append(action);
+      }
       closeoutRecordList.append(item);
     }
     nextCloseoutRecord = result.next_offset;
@@ -1661,3 +1669,34 @@ closeoutNotesForm.addEventListener('submit', async event => {
     if (!request.signal.aborted) closeoutNotesSave.disabled = false;
   }
 });
+
+async function deleteCloseoutRecord(entry: CloseoutEntry, button: HTMLButtonElement) {
+  const gig = closeoutGig.value;
+  const kind = closeoutRecordKind.value;
+  if (!gig || button.disabled) return;
+  if (!window.confirm(`Permanently delete this staging ${kind === 'receipts' ? 'receipt' : 'payment'}?`)) return;
+  closeoutRecordsRequest?.abort();
+  const request = new AbortController();
+  closeoutRecordsRequest = request;
+  button.disabled = loadCloseoutRecords.disabled = moreCloseoutRecords.disabled = true;
+  closeoutRecordStatus.textContent = 'Deleting staging entry…';
+  try {
+    const response = await fetch(`/api/v1/closeout/${encodeURIComponent(gig)}/entries/${kind}/${encodeURIComponent(entry.id)}`, {
+      method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      signOut();
+      message.textContent = 'Your session expired. Sign in again.';
+      return;
+    }
+    await readResponse(response);
+    if (request.signal.aborted) return;
+    closeoutGig.dispatchEvent(new Event('change'));
+    closeoutFeedback.textContent = 'Staging entry deleted.';
+  } catch (error) {
+    if (!request.signal.aborted) closeoutRecordStatus.textContent = error instanceof Error ? error.message : 'Unable to delete entry.';
+  } finally {
+    if (!request.signal.aborted) button.disabled = loadCloseoutRecords.disabled = moreCloseoutRecords.disabled = false;
+  }
+}
