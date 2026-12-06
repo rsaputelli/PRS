@@ -7,6 +7,10 @@ from tools.contracts import ASSETS_DIR, ContractContextError, build_private_cont
 
 
 class ContractReadResult(dict):
+    @property
+    def data(self):
+        return self["data"]
+
     def __repr__(self):
         # The shared context builder logs repr() of its responses.
         return "<contract data omitted>"
