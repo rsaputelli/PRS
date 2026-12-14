@@ -125,7 +125,7 @@ def _gmail_service():
     )
 
 
-def _send_with_retry(service, raw_msg_b64: str):
+def _send_with_retry(service, raw_msg_b64: str, *, retry_errors: bool = True):
     """
     Send a Gmail message with basic retry on rate limits / server errors.
     Retries: 429, 500, 502, 503, 504
@@ -161,7 +161,7 @@ def _send_with_retry(service, raw_msg_b64: str):
             except Exception:
                 status = None
 
-            if status in {429, 500, 502, 503, 504} and attempt < _MAX_RETRIES:
+            if retry_errors and status in {429, 500, 502, 503, 504} and attempt < _MAX_RETRIES:
                 time.sleep(backoff + random.random() * 0.25)
                 backoff *= 2
                 attempt += 1
@@ -183,10 +183,12 @@ def gmail_send(
     cc: Optional[List[str]] = None,
     attachments: Optional[List[Dict[str, Any]]] = None,
     reply_to: Optional[str] = None,
+    retry_errors: bool = True,
 ):
     """
     Send an HTML email via Gmail API.
     Returns the Gmail API response dict on success (truthy), raises on failure.
+    Set retry_errors=False when the caller must reconcile an uncertain send before retrying.
 
     attachments: list of dicts with keys:
         - filename: str
@@ -213,7 +215,7 @@ def gmail_send(
 
     raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     service = _gmail_service()
-    return _send_with_retry(service, raw_b64)
+    return _send_with_retry(service, raw_b64, retry_errors=retry_errors)
 
 
 def build_html_table(rows: List[Dict[str, Any]]) -> str:

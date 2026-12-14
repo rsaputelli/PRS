@@ -327,6 +327,7 @@ def main() -> None:
 
     try:
         ctx = build_private_contract_context(sb, selected_row["gig_id"])
+        ctx["private_contract_version"] = selected_row.get("contract_version") or 1
     except ContractContextError as e:
         st.error(str(e))
         return
@@ -393,13 +394,18 @@ def main() -> None:
                 filled_docx = render_contract_docx(ctx, template_path)
 
             with st.spinner(f"Emailing contract to {organizer_email}…"):
-                send_contract_email(
+                receipt = send_contract_email(
                     recipient_email=organizer_email,
                     ctx=ctx,
                     docx_path=filled_docx,
                 )
 
-            st.success(f"Contract DOCX emailed to {organizer_email}!")
+            st.success(
+                f"Contract submitted to Gmail for {organizer_email}. "
+                f"Sent status and timestamps saved. Message ID: {receipt['id']}. "
+                "Submission does not confirm inbox receipt."
+            )
+            st.info("Refresh this page to see the updated contract metadata above.")
 
             # Optional: Let user download it too
             with open(filled_docx, "rb") as f:
