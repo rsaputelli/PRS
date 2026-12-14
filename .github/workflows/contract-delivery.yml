@@ -1,0 +1,27 @@
+name: Contract delivery checks
+on:
+  pull_request:
+    branches: [release]
+    paths:
+      - 'tools/contract_email.py'
+      - 'lib/email_utils.py'
+      - 'migrations/003_contract_delivery_state.sql'
+      - 'tests/**'
+      - '.github/workflows/contract-delivery.yml'
+permissions:
+  contents: read
+jobs:
+  contract-delivery:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install supabase google-api-python-client google-auth pytest
+      - run: python -m pytest tests/test_contract_delivery.py -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --prefix "$RUNNER_TEMP/prs-contract-sql" @electric-sql/pglite@0.6.3
+      - run: PRS_PGLITE_MODULE="$RUNNER_TEMP/prs-contract-sql/node_modules/@electric-sql/pglite/dist/index.js" node tests/contract_delivery_sql.mjs
