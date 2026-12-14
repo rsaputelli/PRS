@@ -4,7 +4,14 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict
 
+from lib import email_utils as mail_transport
 from lib.email_utils import gmail_send
+
+CONTRACT_DELIVERY_VERSION = "2026-12-14.2"
+
+
+def delivery_is_ready():
+    return getattr(mail_transport, "EMAIL_TRANSPORT_VERSION", None) == "fresh-client-v1"
 from supabase import create_client, Client
 
 # ----------------------------------------------------
@@ -59,6 +66,8 @@ def send_contract_email(*, recipient_email: str, ctx: Dict[str, Any], docx_path:
     and atomically records Gmail acceptance and private contract sent metadata.
     """
 
+    if not delivery_is_ready():
+        raise RuntimeError("Contract email code is out of date. Reboot the Streamlit app before sending.")
     docx_path = Path(docx_path)
     gig_id = ctx.get("gig_id")
     if not gig_id or not recipient_email or "@" not in recipient_email:
