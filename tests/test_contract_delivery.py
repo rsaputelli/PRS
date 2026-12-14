@@ -107,3 +107,35 @@ def test_existing_callers_keep_retry_behavior(monkeypatch):
     monkeypatch.setattr(email_utils.time, 'sleep', lambda _: None)
     assert email_utils._send_with_retry(service, 'encoded') == {'id':'ok'}
     assert execute.call_count == 2
+
+
+def test_gmail_client_is_fresh_for_every_send(monkeypatch):
+    credentials = SimpleNamespace(valid=True, refresh_token='not-a-real-token')
+    monkeypatch.setattr(email_utils, '_cfg', lambda name, default=None: '{"fake": true}' if name == 'GMAIL_TOKEN_JSON' else default)
+    monkeypatch.setattr(email_utils.Credentials, 'from_authorized_user_info', lambda _: credentials)
+    build = Mock(side_effect=[object(), object()])
+    monkeypatch.setattr(email_utils, 'build', build)
+    first = email_utils._gmail_service()
+    second = email_utils._gmail_service()
+    assert first is not second
+    assert build.call_count == 2
+
+
+def test_mail_transport_closes_without_masking_receipt(monkeypatch):
+    service = Mock()
+    service.close.side_effect = BrokenPipeError()
+    monkeypatch.setattr(email_utils, '_gmail_service', lambda: service)
+    send = Mock(return_value={'id': 'accepted'})
+    monkeypatch.setattr(email_utils, '_send_with_retry', send)
+    assert email_utils.gmail_send('subject', 'client@example.com', '<p>copy</p>', retry_errors=False) == {'id':'accepted'}
+    assert send.call_count == 1
+    service.close.assert_called_once()
+
+
+def test_stale_transport_blocks_contract_before_claim_or_send(delivery, monkeypatch):
+    invoke, calls, send, _ = delivery
+    monkeypatch.delattr(email_utils, 'EMAIL_TRANSPORT_VERSION')
+    with pytest.raises(RuntimeError, match='out of date'):
+        invoke()
+    assert calls == []
+    send.assert_not_called()

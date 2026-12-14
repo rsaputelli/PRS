@@ -11,7 +11,7 @@ from supabase import Client, create_client
 from tools.contracts import build_private_contract_context, ContractContextError, ASSETS_DIR
 from tools.contract_generate import render_contract_docx
 from pathlib import Path
-from tools.contract_email import send_contract_email
+from tools import contract_email as contract_delivery
 
 # ============================
 # Secrets / Supabase (match Enter_Gig pattern)
@@ -288,6 +288,12 @@ email sending to the organizer, and storage of the finalized PDF.
 def main() -> None:
     st.set_page_config(page_title="Contracts — PRS", page_icon="📄")
     st.title("Contracts")
+    delivery_version = getattr(contract_delivery, "CONTRACT_DELIVERY_VERSION", "older version")
+    delivery_ready = (delivery_version == "2026-12-14.2" and
+                      getattr(contract_delivery, "delivery_is_ready", lambda: False)())
+    st.caption(f"Contract email workflow: {delivery_version}")
+    if not delivery_ready:
+        st.warning("The email workflow has not fully reloaded. Reboot the Streamlit app before sending a contract.")
 
     st.caption(
         "Create and manage private gig contracts. "
@@ -388,13 +394,13 @@ def main() -> None:
     else:
         st.info(f"Email will be sent to: **{organizer_email}**")
 
-    if st.button("Generate DOCX and Email Contract"):
+    if st.button("Generate DOCX and Email Contract", disabled=not delivery_ready):
         try:
             with st.spinner("Rendering contract…"):
                 filled_docx = render_contract_docx(ctx, template_path)
 
             with st.spinner(f"Emailing contract to {organizer_email}…"):
-                receipt = send_contract_email(
+                receipt = contract_delivery.send_contract_email(
                     recipient_email=organizer_email,
                     ctx=ctx,
                     docx_path=filled_docx,

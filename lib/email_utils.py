@@ -23,9 +23,9 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 # ----------------------------
-# Internal cache + throttle cfg
+# Transport + throttle cfg
 # ----------------------------
-_SERVICE = None                        # cache the Gmail service client per run
+EMAIL_TRANSPORT_VERSION = "fresh-client-v1"
 
 # "gentle throttle": keep your original timings
 _MIN_SLEEP = 0.075                     # 75ms base delay between sends
@@ -60,7 +60,10 @@ def _sleep_with_jitter():
 # ----------------------------
 def _gmail_service():
     """
-    Build (or return cached) Gmail API client.
+    Build a fresh Gmail API client for each send.
+
+    A Streamlit process can outlive an idle HTTP connection. Do not share a
+    cached httplib2 transport across sends or concurrent user sessions.
 
     Supports two credential styles:
 
@@ -73,10 +76,6 @@ def _gmail_service():
        - GMAIL_REFRESH_TOKEN
        - (optional) GMAIL_SCOPES (comma-separated or space-separated)
     """
-    global _SERVICE
-    if _SERVICE is not None:
-        return _SERVICE
-
     # --- Path A: authorized user JSON (raw or path) ---
     token_json = _cfg("GMAIL_TOKEN_JSON")
     if token_json:
@@ -88,8 +87,7 @@ def _gmail_service():
         creds = Credentials.from_authorized_user_info(user_info)
         if not creds.valid and creds.refresh_token:
             creds.refresh(Request())
-        _SERVICE = build("gmail", "v1", credentials=creds)
-        return _SERVICE
+        return build("gmail", "v1", credentials=creds)
 
     # --- Path B: client_id / client_secret / refresh_token (Option B) ---
     client_id = _cfg("GMAIL_CLIENT_ID")
@@ -113,8 +111,7 @@ def _gmail_service():
             except Exception:
                 # If refresh fails now, the API call will raise and retry logic will handle.
                 pass
-        _SERVICE = build("gmail", "v1", credentials=creds)
-        return _SERVICE
+        return build("gmail", "v1", credentials=creds)
 
     # If we got here, creds are missing in both styles
     raise RuntimeError(
@@ -215,7 +212,14 @@ def gmail_send(
 
     raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     service = _gmail_service()
-    return _send_with_retry(service, raw_b64, retry_errors=retry_errors)
+    try:
+        return _send_with_retry(service, raw_b64, retry_errors=retry_errors)
+    finally:
+        # Cleanup failure must never turn an accepted send into a reported failure.
+        try:
+            service.close()
+        except Exception:
+            pass
 
 
 def build_html_table(rows: List[Dict[str, Any]]) -> str:
